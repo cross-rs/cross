@@ -5,9 +5,10 @@ on:
 jobs:
   check-command:
     runs-on: ubuntu-latest
-    if: github.event.issue.pull_request && (github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'OWNER') && contains(github.event.comment.body, '/ci try')
+    if: github.event.issue.pull_request && contains(github.event.comment.body, '/ci try')
     outputs:
       try: ${{ steps.check.outputs.try }}
+      member: ${{ github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'OWNER' }}
     steps:
       # keep in sync with `find_try_command` in xtask/src/ci/target_matrix.rs
       - name: Check for command
@@ -18,10 +19,19 @@ jobs:
           fi
         env:
           COMMENT_BODY: ${{ github.event.comment.body }}
+  reject:
+    runs-on: ubuntu-latest
+    needs: check-command
+    if: needs.check-command.outputs.try == 'true' && needs.check-command.outputs.member != 'true'
+    steps:
+      - run: gh pr comment "$PR_ID" --repo "$GITHUB_REPOSITORY" --body "\`/ci try\` can only be used by members of ${{ github.repository_owner }}."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_ID: ${{ github.event.issue.number }}
   acknowledge:
     runs-on: ubuntu-latest
     needs: check-command
-    if: needs.check-command.outputs.try == 'true'
+    if: needs.check-command.outputs.try == 'true' && needs.check-command.outputs.member == 'true'
     steps:
       - uses: actions/checkout@v3
       - name: Acknowledge command
@@ -34,7 +44,7 @@ jobs:
         continue-on-error: true
   try:
     needs: check-command
-    if: needs.check-command.outputs.try == 'true'
+    if: needs.check-command.outputs.try == 'true' && needs.check-command.outputs.member == 'true'
     uses: ./.github/workflows/ci.yml
     with:
       matrix-args: try --pr ${{ github.event.issue.number }}
