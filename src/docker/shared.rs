@@ -1208,6 +1208,8 @@ pub enum GetImageError {
     NoCompatibleImages(String),
     #[error("platforms for provided image `{0}` are not specified, this is a bug in cross")]
     SpecifiedImageNoPlatform(String),
+    #[error("invalid image `{0}`: image references must not contain control characters")]
+    InvalidImage(String),
     #[error(transparent)]
     MultipleImages(eyre::Report),
     #[error(transparent)]
@@ -1233,6 +1235,13 @@ fn get_user_image(
     if let Some(image) = &mut image {
         let target_name = get_target_name(target, uses_zig);
         image.reference.ensure_qualified(target_name);
+
+        // Image names are interpolated into a Dockerfile `FROM` instruction. Reject
+        // control characters so a name cannot inject additional instructions.
+        let reference = image.reference.get();
+        if reference.chars().any(char::is_control) {
+            return Err(GetImageError::InvalidImage(reference.to_owned()));
+        }
     }
 
     Ok(image)
@@ -1670,6 +1679,55 @@ mod tests {
 
         map.remove("CROSS_TARGET_X86_64_UNKNOWN_LINUX_GNU_IMAGE");
         test(map.clone(), &default_ver, "@sha256:foobar")?;
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_reject_control_chars_in_image() -> Result<()> {
+        use crate::CrossToml;
+
+        let target: Target = TargetTriple::X86_64UnknownLinuxGnu.into();
+        let parse = |content: &str| -> CrossToml {
+            CrossToml::parse_from_cross_str(content, None, &mut MessageInfo::default())
+                .expect("valid toml")
+                .0
+        };
+
+        // Both escaped and literal newlines in `Cross.toml` must be rejected.
+        for content in [
+            "[target.x86_64-unknown-linux-gnu]\nimage = \"ubuntu:20.04\\nRUN echo unexpected\"\n",
+            "[target.x86_64-unknown-linux-gnu]\nimage = '''ubuntu:20.04\nRUN echo unexpected'''\n",
+        ] {
+            let config = Config::new_with(Some(parse(content)), Environment::new(None));
+            let err = get_image(&config, &target, false).unwrap_err();
+            assert!(
+                matches!(&err, GetImageError::InvalidImage(_)),
+                "unexpected error: {err:?}"
+            );
+        }
+
+        // The same check applies to images provided through the environment.
+        let mut map = HashMap::new();
+        map.insert(
+            "CROSS_TARGET_X86_64_UNKNOWN_LINUX_GNU_IMAGE",
+            "ubuntu:20.04\r\nRUN echo unexpected",
+        );
+        let config = Config::new_with(None, Environment::new(Some(map)));
+        let err = get_image(&config, &target, false).unwrap_err();
+        assert!(
+            matches!(err, GetImageError::InvalidImage(_)),
+            "unexpected error: {err:?}"
+        );
+
+        // A valid image name is still accepted.
+        let config = Config::new_with(
+            Some(parse(
+                "[target.x86_64-unknown-linux-gnu]\nimage = \"ubuntu:20.04\"\n",
+            )),
+            Environment::new(None),
+        );
+        assert_eq!(get_image_name(&config, &target, false)?, "ubuntu:20.04");
 
         Ok(())
     }
