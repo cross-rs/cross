@@ -91,6 +91,12 @@ few others, will be available in the build environment. For example, RUSTFLAGS
 and CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS will both be automatically
 available in the build environment.
 
+Those other variables are `http_proxy`, `HTTP_PROXY`, `https_proxy`,
+`HTTPS_PROXY`, `HTTP_TIMEOUT`, `TERM`, `RUSTFLAGS`, `RUSTDOCFLAGS`, `BROWSER`,
+and `QEMU_STRACE`. Each is forwarded only when it is set in the calling
+environment. If the same variable is also assigned a value in `env.passthrough`,
+the value from the environment is used.
+
 In the instances that you do want to pass through additional environment
 variables, this can be done via `build.env.passthrough` in your `Cross.toml`:
 
