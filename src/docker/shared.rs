@@ -227,7 +227,7 @@ impl DockerPaths {
     }
 
     pub fn workspace_dependencies(&self) -> impl Iterator<Item = &Path> {
-        self.metadata.path_dependencies()
+        self.metadata.path_dependencies.iter().map(|pathbuf| pathbuf.as_path())
     }
 
     pub fn workspace_from_cwd(&self) -> Result<&Path> {
