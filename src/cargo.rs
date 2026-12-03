@@ -113,7 +113,7 @@ pub struct Package {
 
 impl Package {
     /// Runs cargo manifest and returns the absolute path to the workspace root
-    /// The manifest path is the same as the workspace root if the package is not contained within a workspace
+    /// The manifest path's parent directory is the same as the workspace root if the package is not contained within a workspace
     fn get_workspace_root(&self, msg_info: &mut MessageInfo) -> Option<Result<PathBuf>> {
         // When source is none, this package is a path dependency or a workspace member
         if self.source.is_none() {
