@@ -30,7 +30,7 @@ members = ["xtask"]
 is-terminal = "0.4.2"
 clap = { version = "4.5.45", features = ["derive"] }
 color-eyre = { version = "0.6.5", default-features = false, features = ["track-caller"] }
-eyre = "0.6.12"
+eyre = "0.6.14"
 thiserror = "2.0"
 home = "0.5.11"
 rustc_version = "0.4.0"
