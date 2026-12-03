@@ -117,6 +117,8 @@ impl Package {
     fn get_workspace_root(&self, msg_info: &mut MessageInfo) -> Option<Result<PathBuf>> {
         // When source is none, this package is a path dependency or a workspace member
         if self.source.is_none() {
+            // The only info we're getting from this is the workspace root, which isn't changed by anything, except
+            // which manifest_path we're reading, of course. Hence most of this being empty
             let args = Args {
                 cargo_args: vec![],
                 rest_args: vec![],
@@ -279,7 +281,9 @@ pub fn cargo_metadata_with_args(
         let path_dependencies: HashSet<PathBuf> = non_workspace_dependencies
             .filter_map(|package| {
                 match package.get_workspace_root(msg_info) {
-                    // TODO: Perhaps change it so that the docker mounts are somewhat workspace-agnostic?
+                    // TODO: We currently create a docker mount for the workspace that's getting compiled, and, separately,
+                    //       mounts for each of the dependencies that get collected here.
+                    //       Perhaps change it so that the mounts are somewhat workspace-agnostic?
                     //       In the meantime, we can exclude the workspace from the dependency paths we return
                     //       so we don't get redundant/colliding mounts
                     // SEE:  src/docker/shared.rs: `PackageDirectories`
