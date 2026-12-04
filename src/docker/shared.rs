@@ -15,6 +15,7 @@ use crate::rustc::QualifiedToolchain;
 use crate::shell::{ColorChoice, MessageInfo, Verbosity};
 use crate::{CommandVariant, OutputExt, Target, TargetTriple};
 use std::io::Write;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -227,7 +228,7 @@ impl DockerPaths {
     }
 
     pub fn workspace_dependencies(&self) -> impl Iterator<Item = &Path> {
-        self.metadata.path_dependencies()
+        self.metadata.path_dependencies.iter().map(Deref::deref)
     }
 
     pub fn workspace_from_cwd(&self) -> Result<&Path> {
