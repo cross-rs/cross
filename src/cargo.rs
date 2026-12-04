@@ -284,7 +284,7 @@ pub fn cargo_metadata_with_args(
         //
         //     /home/user/projects/workspace/member
         //
-        // which in turn relies on 
+        // which in turn relies on
         //
         //     /home/user/projects/workspace/non-member
         //
