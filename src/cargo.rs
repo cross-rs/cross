@@ -89,7 +89,7 @@ pub struct CargoMetadata {
     pub workspace_members: Vec<String>,
     pub resolve: Option<Resolve>,
     pub metadata: Option<Box<serde_json::value::RawValue>>,
-    pub path_dependencies: HashSet<PathBuf>,
+    pub path_dependencies: Vec<PathBuf>,
 }
 
 impl CargoMetadata {
@@ -278,26 +278,60 @@ pub fn cargo_metadata_with_args(
             packages.iter().find(|p| &p.id == id)
         });
 
-        let path_dependencies: HashSet<PathBuf> = non_workspace_dependencies
-            .filter_map(|package| {
-                match package.get_workspace_root(msg_info) {
-                    // TODO: We currently create a docker mount for the workspace that's getting compiled, and, separately,
-                    //       mounts for each of the dependencies that get collected here.
-                    //       Perhaps change it so that the mounts are somewhat workspace-agnostic?
-                    //       In the meantime, we can exclude the workspace from the dependency paths we return
-                    //       so we don't get redundant/colliding mounts
-                    // SEE:  src/docker/shared.rs: `PackageDirectories`
-                    //       src/docker/local.rs : `find_mount_path ... host_root`
-                    //       src/docker/remote.rs: `rel_mount_root`
-                    Some(Ok(path)) if path.starts_with(&workspace_root) => None,
-                    other => other,
-                }
-            })
+        // Filter out redundant path dependencies
+
+        // For example, in a situation where we rely on this:
+        //
+        //     /home/user/projects/workspace/member
+        //
+        // which in turn relies on 
+        //
+        //     /home/user/projects/workspace/non-member
+        //
+        // We would get these path dependencies:
+        //
+        //     /home/user/projects/workspace
+        //     /home/user/projects/workspace/non-member
+        //
+        // But non-member is already covered by its parent mount point,
+        // so we filter to this:
+        //
+        //     /home/user/projects/workspace
+
+        let mut unfiltered_path_dependencies: Vec<PathBuf> = non_workspace_dependencies
+            .filter_map(|p| p.get_workspace_root(msg_info))
             .collect::<Result<_>>()?;
+
+        unfiltered_path_dependencies.sort_by_key(|a| a.as_os_str().len());
+
+        let mut path_dependencies: Vec<PathBuf> = Vec::new();
+
+        for path in unfiltered_path_dependencies {
+            // TODO: We currently create a docker mount for the workspace that's getting compiled, and, separately,
+            //       mounts for each of the dependencies that get collected here.
+            //       Perhaps change it so that the mounts are somewhat workspace-agnostic?
+            //       In the meantime, we can exclude the workspace from the dependency paths we return
+            //       so we don't get redundant/colliding mounts
+            // SEE:  src/docker/shared.rs: `PackageDirectories`
+            //       src/docker/local.rs : `find_mount_path ... host_root`
+            //       src/docker/remote.rs: `rel_mount_root`
+            if path.starts_with(&workspace_root) {
+                continue;
+            }
+
+            if path_dependencies
+                .iter()
+                .any(|existing| path.starts_with(existing))
+            {
+                continue;
+            }
+
+            path_dependencies.push(path);
+        }
 
         path_dependencies
     } else {
-        HashSet::new()
+        Vec::new()
     };
 
     Ok(Some(CargoMetadata {
