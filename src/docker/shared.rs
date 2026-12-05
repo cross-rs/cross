@@ -908,6 +908,44 @@ fn validate_env_var<'a>(
     Ok((key, value))
 }
 
+/// Environment variables cross copies into the build container when set.
+///
+/// `HTTP_PROXY` is included with the other proxy variables. When one of these
+/// is also assigned in `env.passthrough`, the process environment wins.
+fn is_configuration_envvar(key: &str) -> bool {
+    let other = &[
+        "http_proxy",
+        "HTTP_PROXY",
+        "TERM",
+        "RUSTDOCFLAGS",
+        "RUSTFLAGS",
+        "BROWSER",
+        "HTTPS_PROXY",
+        "HTTP_TIMEOUT",
+        "https_proxy",
+        "QEMU_STRACE",
+    ];
+    let cargo_prefix_skip = &[
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "CARGO_BUILD_TARGET_DIR",
+        "CARGO_BUILD_RUSTC",
+        "CARGO_BUILD_RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_RUSTDOC",
+    ];
+    let cross_prefix_skip = &[
+        "CROSS_RUNNER",
+        "CROSS_RUSTC_MAJOR_VERSION",
+        "CROSS_RUSTC_MINOR_VERSION",
+        "CROSS_RUSTC_PATCH_VERSION",
+    ];
+
+    other.contains(&key)
+        || key.starts_with("CARGO_") && !cargo_prefix_skip.contains(&key)
+        || key.starts_with("CROSS_") && !cross_prefix_skip.contains(&key)
+}
+
 impl CommandVariant {
     pub(crate) fn safe_command(&self) -> SafeCommand {
         SafeCommand::new(self.to_str())
@@ -944,42 +982,10 @@ pub(crate) trait DockerCommandExt {
 
 impl DockerCommandExt for Command {
     fn add_configuration_envvars(&mut self) {
-        let other = &[
-            "http_proxy",
-            "TERM",
-            "RUSTDOCFLAGS",
-            "RUSTFLAGS",
-            "BROWSER",
-            "HTTPS_PROXY",
-            "HTTP_TIMEOUT",
-            "https_proxy",
-            "QEMU_STRACE",
-        ];
-        let cargo_prefix_skip = &[
-            "CARGO_HOME",
-            "CARGO_TARGET_DIR",
-            "CARGO_BUILD_TARGET_DIR",
-            "CARGO_BUILD_RUSTC",
-            "CARGO_BUILD_RUSTC_WRAPPER",
-            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
-            "CARGO_BUILD_RUSTDOC",
-        ];
-        let cross_prefix_skip = &[
-            "CROSS_RUNNER",
-            "CROSS_RUSTC_MAJOR_VERSION",
-            "CROSS_RUSTC_MINOR_VERSION",
-            "CROSS_RUSTC_PATCH_VERSION",
-        ];
-        let is_passthrough = |key: &str| -> bool {
-            other.contains(&key)
-                || key.starts_with("CARGO_") && !cargo_prefix_skip.contains(&key)
-                || key.starts_with("CROSS_") && !cross_prefix_skip.contains(&key)
-        };
-
         // also need to accept any additional flags used to configure
         // cargo or cross, but only pass what's actually present.
         for (key, _) in env::vars() {
-            if is_passthrough(&key) {
+            if is_configuration_envvar(&key) {
                 self.args(["-e", &key]);
             }
         }
@@ -997,13 +1003,19 @@ impl DockerCommandExt for Command {
             .env_passthrough(&options.target)
             .unwrap_or_default()
         {
-            validate_env_var(
+            let (key, _) = validate_env_var(
                 var,
                 &mut warned,
                 "environment variable",
                 "`passthrough = [\"ENVVAR=value\"]`",
                 msg_info,
             )?;
+
+            // A value in `env.passthrough` does not override a variable cross
+            // already forwards from the process environment.
+            if is_configuration_envvar(key) && env::var_os(key).is_some() {
+                continue;
+            }
 
             // Only specifying the environment variable name in the "-e"
             // flag forwards the value from the parent shell
