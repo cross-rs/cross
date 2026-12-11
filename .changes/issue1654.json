@@ -1,0 +1,5 @@
+{
+    "description": "forward `HTTP_PROXY` into the build container, and prefer the environment value when `env.passthrough` also assigns a built-in variable",
+    "issues": [1654],
+    "type": "fixed"
+}
