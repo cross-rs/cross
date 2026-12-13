@@ -49,7 +49,7 @@ jobs:
     with:
       matrix-args: try --pr ${{ github.event.issue.number }}
       try-comment: ${{ github.event.comment.body }}
-      checkout-ref: refs/pull/${{ github.event.issue.number }}/head
+      checkout-ref: refs/pull/${{ github.event.issue.number }}/merge
   comment:
     needs: [try, acknowledge]
     if: always() && needs.try.result != 'skipped'
