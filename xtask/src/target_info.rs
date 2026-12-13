@@ -31,6 +31,9 @@ pub struct TargetInfo {
     /// Run `target_info.sh` in the images instead of only reading their labels.
     #[clap(long)]
     pub probe: bool,
+    /// Write the versions into the table in README.md.
+    #[clap(long, conflicts_with = "image")]
+    pub update_readme: bool,
     /// Container engine (such as docker or podman).
     #[clap(long)]
     pub engine: Option<String>,
@@ -149,7 +152,7 @@ fn image_info(
     local: bool,
     probe: bool,
     msg_info: &mut MessageInfo,
-) -> cross::Result<()> {
+) -> cross::Result<Option<BTreeMap<String, String>>> {
     let (ImageMetadata { labels, platform }, local) = if local {
         (local_metadata(engine, image, msg_info)?, true)
     } else {
@@ -193,14 +196,21 @@ fn image_info(
                 msg_info.print(format_args!("  {tool}: not found (label says {label})"))?;
             }
         }
+        Ok(Some(probed))
     } else if labelled.is_empty() {
         msg_info.print("  no version labels, use `--probe` to check the image itself")?;
+        Ok(None)
     } else {
         for (tool, version) in &labelled {
             msg_info.print(format_args!("  {tool} = {version}"))?;
         }
+        Ok(Some(
+            labelled
+                .into_iter()
+                .map(|(tool, version)| (tool.to_owned(), version.to_owned()))
+                .collect(),
+        ))
     }
-    Ok(())
 }
 
 pub fn target_info(
@@ -212,6 +222,7 @@ pub fn target_info(
         tag,
         build,
         probe,
+        update_readme,
         ..
     }: TargetInfo,
     engine: &docker::Engine,
@@ -227,11 +238,13 @@ pub fn target_info(
     if targets.is_empty() {
         targets = crate::util::get_matrix()
             .iter()
+            .filter(|t| !t.disabled && !t.special)
             .map(|t| t.to_image_target())
             .filter(|t| t.has_ci_image())
             .collect();
     }
 
+    let mut rows = BTreeMap::new();
     for target in targets {
         let (image, local) = if build {
             (
@@ -244,7 +257,13 @@ pub fn target_info(
                 tag.starts_with("local"),
             )
         };
-        image_info(engine, &image, local, probe, msg_info)?;
+        if let Some(versions) = image_info(engine, &image, local, probe, msg_info)? {
+            rows.insert(target, versions);
+        }
+    }
+
+    if update_readme {
+        crate::readme::update_versions(&rows)?;
     }
 
     Ok(())
