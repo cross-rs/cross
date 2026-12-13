@@ -228,6 +228,14 @@ jobs:
           RUNNERS: ${{ matrix.runners }}
           CROSS_DEBUG: ${{ matrix.cross-debug }}
         shell: bash
+      - name: Check README versions
+        if: steps.prepare-meta.outputs.has-image
+        run: cargo xtask target-info "${TARGET}${SUB:+.$SUB}" --image "${IMAGE}" --check-readme
+        env:
+          TARGET: ${{ matrix.target }}
+          SUB: ${{ matrix.sub }}
+          IMAGE: ${{ steps.build-docker-image.outputs.image }}
+        shell: bash
       - uses: ./.github/actions/cargo-install-upload-artifacts
         if: matrix.deploy
         with:

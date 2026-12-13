@@ -131,6 +131,80 @@ pub fn current_rows(readme: &str) -> cross::Result<BTreeMap<String, String>> {
         .collect())
 }
 
+fn strip_tags(html: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    text
+}
+
+fn row_values(row: &str) -> Vec<(String, String)> {
+    let cells: Vec<String> = row
+        .split("<td>")
+        .skip(2)
+        .map(|cell| strip_tags(cell).trim().to_owned())
+        .collect();
+    let (columns, tools) = cells.split_at(cells.len().min(6));
+    ["libc", "Compiler", "C++", "Runner", "test", "OS"]
+        .iter()
+        .zip(columns)
+        .map(|(name, value)| ((*name).to_owned(), value.clone()))
+        .chain(
+            tools
+                .chunks(2)
+                .map(|pair| (pair[0].clone(), pair.get(1).cloned().unwrap_or_default())),
+        )
+        .collect()
+}
+
+pub fn changes(current: &str, expected: &str) -> Vec<String> {
+    let current = row_values(current);
+    let expected = row_values(expected);
+    let value = |values: &[(String, String)], name: &str| {
+        values
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or_else(|| "none".to_owned(), |(_, v)| v.clone())
+    };
+    let mut names: Vec<&str> = current.iter().map(|(n, _)| n.as_str()).collect();
+    for (name, _) in &expected {
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let (old, new) = (value(&current, name), value(&expected, name));
+            (old != new).then(|| format!("{name}: {old} → {new}"))
+        })
+        .collect()
+}
+
+pub fn outdated_row(
+    target: &ImageTarget,
+    versions: &BTreeMap<String, String>,
+) -> cross::Result<Option<(String, Vec<String>)>> {
+    let readme = cross::file::read(get_cargo_workspace().join("README.md"))?;
+    let rows = current_rows(&readme)?;
+    let Some(current) = rows.get(&target.alt()) else {
+        let expected = versions_row(target, versions, "");
+        return Ok(Some((expected, vec!["no row in README.md".to_owned()])));
+    };
+    let expected = versions_row(target, versions, row_footnote(current));
+    Ok((*current != expected).then(|| {
+        let changes = changes(current, &expected);
+        (expected, changes)
+    }))
+}
+
 pub fn update_versions(
     versions: &BTreeMap<ImageTarget, BTreeMap<String, String>>,
 ) -> cross::Result<()> {

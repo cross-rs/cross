@@ -14,7 +14,7 @@ pub struct TargetInfo {
     /// If not provided, get info for all targets.
     pub targets: Vec<crate::ImageTarget>,
     /// Get info for these images instead of targets.
-    #[clap(long, conflicts_with_all = ["targets", "build"])]
+    #[clap(long, conflicts_with = "build")]
     pub image: Vec<String>,
     /// Image registry.
     #[clap(long, default_value_t = String::from("ghcr.io"))]
@@ -34,6 +34,9 @@ pub struct TargetInfo {
     /// Write the versions into the table in README.md.
     #[clap(long, conflicts_with = "image")]
     pub update_readme: bool,
+    /// Check that the target's row in README.md matches the local `--image`.
+    #[clap(long, requires = "image", conflicts_with = "update_readme")]
+    pub check_readme: bool,
     /// Container engine (such as docker or podman).
     #[clap(long)]
     pub engine: Option<String>,
@@ -223,12 +226,47 @@ pub fn target_info(
         build,
         probe,
         update_readme,
+        check_readme,
         ..
     }: TargetInfo,
     engine: &docker::Engine,
     msg_info: &mut MessageInfo,
 ) -> cross::Result<()> {
+    if check_readme {
+        let ([target], [image]) = (targets.as_slice(), images.as_slice()) else {
+            eyre::bail!("`--check-readme` takes one target and one `--image`");
+        };
+        let Some(versions) = image_info(engine, image, true, probe, msg_info)? else {
+            return Ok(());
+        };
+        let Some((expected, changes)) = crate::readme::outdated_row(target, &versions)? else {
+            return Ok(());
+        };
+        let gha = std::env::var("GITHUB_ACTIONS").is_ok();
+        let deny = !gha || std::env::var("GITHUB_EVENT_NAME").as_deref() == Ok("merge_group");
+        if gha {
+            let level = if deny { "error" } else { "warning" };
+            crate::util::gha_print(&format!(
+                "::{level} file=README.md,title=README.md is out of date::the row for `{}` doesn't match the image: {}",
+                target.alt(),
+                changes.join(", ")
+            ));
+        }
+        msg_info.warn(format_args!(
+            "README.md row for `{}` is out of date: {}\nexpected row:\n{expected}",
+            target.alt(),
+            changes.join(", ")
+        ))?;
+        if deny {
+            eyre::bail!("README.md is out of date");
+        }
+        return Ok(());
+    }
+
     if !images.is_empty() {
+        if !targets.is_empty() {
+            eyre::bail!("`--image` can't be combined with multiple targets");
+        }
         for image in images {
             image_info(engine, &image, false, probe, msg_info)?;
         }
