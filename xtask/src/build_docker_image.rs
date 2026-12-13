@@ -1,10 +1,12 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
 use crate::ImageTarget;
 use crate::test_util::{gha_escape, strip_ansi};
 use crate::util::{
-    DEFAULT_PLATFORMS, cargo_metadata, get_matrix, gha_error, gha_output, gha_print,
+    DEFAULT_PLATFORMS, cargo_metadata, get_cargo_workspace, get_matrix, gha_error, gha_output,
+    gha_print,
 };
 use clap::Parser;
 use cross::docker::{self, BuildCommandExt, BuildResultExt, ImagePlatform, Progress};
@@ -196,12 +198,14 @@ pub fn build_docker_image(
 
         let docker_platform = platform.docker_platform();
         let mut dockerfile = dockerfile.clone();
-        docker_build.args(["--platform", &docker_platform]);
         let uppercase_triple = target.name.to_ascii_uppercase().replace('-', "_");
-        docker_build.args([
+        let triple_arg = format!("CROSS_TARGET_TRIPLE={}", uppercase_triple);
+        let mut docker_args = vec![
+            "--platform",
+            docker_platform.as_str(),
             "--build-arg",
-            &format!("CROSS_TARGET_TRIPLE={}", uppercase_triple),
-        ]);
+            &triple_arg,
+        ];
         // add our platform, and determine if we need to use a native docker image
         if has_native_image(docker_platform.as_str(), target, msg_info)? {
             let dockerfile_name = match target.sub.as_deref() {
@@ -253,16 +257,14 @@ pub fn build_docker_image(
         }
 
         if engine.kind.supports_pull_flag() {
-            docker_build.arg("--pull");
+            docker_args.push("--pull");
         }
         let base_name = format!("{repository}/{}", target.name);
+        let cache_from_ref = cache_from.replace("{base_name}", &base_name);
         if no_cache {
-            docker_build.arg("--no-cache");
+            docker_args.push("--no-cache");
         } else if engine.kind.supports_cache_from_type() {
-            docker_build.args([
-                "--cache-from",
-                &cache_from.replace("{base_name}", &base_name),
-            ]);
+            docker_args.extend(["--cache-from", &cache_from_ref]);
         } else {
             // we can't use `image_name` since podman doesn't support tags
             // with `--cache-from`. podman only supports an image format
@@ -271,7 +273,7 @@ pub fn build_docker_image(
             // can't use caches from registry. this is only an issue if
             // building with podman without a local cache, which never
             // happens in practice.
-            docker_build.args(["--cache-from", &base_name]);
+            docker_args.extend(["--cache-from", &base_name]);
         }
 
         if push {
@@ -299,32 +301,63 @@ pub fn build_docker_image(
         docker_build.progress(progress)?;
         docker_build.verbose(msg_info.verbosity);
         for arg in &build_arg {
-            docker_build.args(["--build-arg", arg]);
+            docker_args.extend(["--build-arg", arg]);
         }
 
-        if let Some(opts) = &build_opts {
-            docker_build.args(docker::Engine::parse_opts(opts)?);
-        }
+        let opts = match &build_opts {
+            Some(opts) => docker::Engine::parse_opts(opts)?,
+            None => vec![],
+        };
+        docker_args.extend(opts.iter().map(String::as_str));
+        docker_build.args(&docker_args);
 
-        docker_build.arg(match target.needs_workspace_root_context() {
+        let context = match target.needs_workspace_root_context() {
             true => root.as_path(),
             false => Path::new("."),
-        });
+        };
 
         if !dry_run && (force || !push || gha) {
             let mut build_error = None;
-            let result = if gha {
-                docker_build
-                    .run_and_get_output_streamed(msg_info, Stream::Stderr, |_| true)
-                    .and_then(|(status, stderr)| {
-                        build_error = buildkit_error(&stderr);
-                        Ok(docker_build.status_result(msg_info, status, None)?)
-                    })
+            let inventory = if has_buildkit && takes_inventory(target) {
+                take_inventory(
+                    engine,
+                    target,
+                    platform,
+                    &dockerfile,
+                    &docker_root,
+                    &docker_args,
+                    progress,
+                    gha.then_some(&mut build_error),
+                    msg_info,
+                )
+                .wrap_err_with(|| format!("failed to take inventory of `{target}`"))
             } else {
-                docker_build.run(msg_info, false)
-            }
-            .engine_warning(engine)
-            .buildkit_warning();
+                Ok(BTreeMap::new())
+            };
+            let result = match inventory {
+                Ok(versions) => {
+                    for (tool, version) in versions {
+                        docker_build.args([
+                            "--label",
+                            &format!("{}.version.{tool}={version}", cross::CROSS_LABEL_DOMAIN),
+                        ]);
+                    }
+                    docker_build.arg(context);
+                    if gha {
+                        docker_build
+                            .run_and_get_output_streamed(msg_info, Stream::Stderr, |_| true)
+                            .and_then(|(status, stderr)| {
+                                build_error = buildkit_error(&stderr);
+                                Ok(docker_build.status_result(msg_info, status, None)?)
+                            })
+                    } else {
+                        docker_build.run(msg_info, false)
+                    }
+                    .engine_warning(engine)
+                    .buildkit_warning()
+                }
+                Err(e) => Err(e),
+            };
             if gha {
                 if let Err(e) = &result {
                     let message = match build_error {
@@ -347,6 +380,7 @@ pub fn build_docker_image(
                 break;
             }
         } else {
+            docker_build.arg(context);
             docker_build.print(msg_info)?;
             if !dry_run {
                 msg_info.fatal("refusing to push, use --force to override", 1);
@@ -373,6 +407,95 @@ pub fn build_docker_image(
         ));
     }
     Ok(())
+}
+
+fn takes_inventory(target: &ImageTarget) -> bool {
+    get_matrix()
+        .iter()
+        .any(|t| t.to_image_target() == *target && t.builds_image() && !t.special)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn take_inventory(
+    engine: &docker::Engine,
+    target: &ImageTarget,
+    platform: &ImagePlatform,
+    dockerfile: &str,
+    docker_root: &Path,
+    docker_args: &[&str],
+    progress: Option<Progress>,
+    build_error: Option<&mut Option<String>>,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<BTreeMap<String, String>> {
+    let dir = get_cargo_workspace()
+        .join("target/cross-inventory")
+        .join(format!("{target}-{}", platform.target));
+    let out = dir.join("out");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+
+    let mut lines: Vec<String> = cross::file::read(dockerfile)?
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect();
+    let last_from = lines
+        .iter()
+        .rposition(|l| l.trim_start().to_ascii_uppercase().starts_with("FROM "))
+        .ok_or_else(|| eyre::eyre!("no `FROM` in {dockerfile}"))?;
+    let words: Vec<&str> = lines[last_from].split_whitespace().collect();
+    let stage = match words.as_slice() {
+        [.., r#as, name] if r#as.eq_ignore_ascii_case("as") => (*name).to_owned(),
+        _ => {
+            lines[last_from].push_str(" AS cross-final");
+            "cross-final".to_owned()
+        }
+    };
+    let mut contents = lines.join("\n");
+    write!(
+        contents,
+        "\n\nFROM {stage} AS cross-inventory-probe\n\
+         RUN --mount=type=bind,from=cross-inventory-script,source=target_info.sh,target=/cross-inventory.sh \\\n    \
+         TARGET={} bash /cross-inventory.sh > /cross-inventory\n\
+         FROM scratch AS cross-inventory\n\
+         COPY --from=cross-inventory-probe /cross-inventory /\n",
+        target.name
+    )?;
+    let probe_dockerfile = dir.join("Dockerfile");
+    std::fs::write(&probe_dockerfile, contents)?;
+
+    let mut probe = engine.command();
+    probe.invoke_build_command();
+    probe.current_dir(docker_root);
+    probe.args(docker_args);
+    probe.args([
+        "--build-context",
+        &format!(
+            "cross-inventory-script={}",
+            get_cargo_workspace().join("xtask/src").to_utf8()?
+        ),
+        "--file",
+        probe_dockerfile.to_utf8()?,
+        "--target",
+        "cross-inventory",
+        "--output",
+        &format!("type=local,dest={}", out.to_utf8()?),
+    ]);
+    probe.progress(progress)?;
+    probe.verbose(msg_info.verbosity);
+    probe.arg(".");
+    match build_error {
+        Some(build_error) => {
+            let (status, stderr) =
+                probe.run_and_get_output_streamed(msg_info, Stream::Stderr, |_| true)?;
+            *build_error = buildkit_error(&stderr);
+            probe.status_result(msg_info, status, None)?;
+        }
+        None => probe.run(msg_info, false)?,
+    }
+
+    crate::target_info::parse_versions(&cross::file::read(out.join("cross-inventory"))?)
 }
 
 pub fn build_local(

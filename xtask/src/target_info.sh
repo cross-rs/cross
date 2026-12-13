@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 #
-# this script can be invoked as follows:
-#       export TARGET=aarch64-unknown-linux-musl
-#       docker run -e TARGET ghcr.io/cross-rs/"$TARGET":main bash -c "`cat extract_target_info.sh`"
+# prints the versions of the toolchain and tools in a cross image, one
+# `key=value` line each, leaving out what the image doesn't have:
+#       libc=1.2.5
+#       cc=14.4.0
+#       cxx=true
 #
-# the output will be similar to the following:
-#       | `aarch64-unknown-linux-musl`         | 1.2.0  | 9.2.0   | ✓   | 5.1.0 |
-#
-# in short, it recreates the table except for the test section in README.md.
+# `build-docker-image` stores these as `org.cross-rs.version.<key>` labels.
+# to run it against an image by hand:
+#       docker run --rm -e TARGET=aarch64-unknown-linux-musl \
+#           -v "$PWD/xtask/src/target_info.sh:/probe.sh:ro" \
+#           ghcr.io/cross-rs/aarch64-unknown-linux-musl:main bash /probe.sh
+# or `cargo xtask target-info --probe aarch64-unknown-linux-musl`.
+# set `VERBOSE=1` to trace the commands.
 
 set -eEo pipefail
 trap 'echo "target_info.sh: line ${LINENO}: \`${BASH_COMMAND}\` failed for ${target}" 1>&2' ERR
