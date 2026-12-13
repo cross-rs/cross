@@ -5,15 +5,15 @@ use crate::util::{get_cargo_workspace, get_matrix};
 
 const START: &str = "<!-- versions:start -->";
 const END: &str = "<!-- versions:end -->";
-const GROUPS: [(&str, &str); 8] = [
-    ("Linux (glibc)", "glibc"),
-    ("Linux (musl)", "musl"),
-    ("Android (bionic)", "API"),
-    ("Windows", "MinGW-w64"),
-    ("BSD", "libc"),
-    ("Solaris and illumos", "libc"),
-    ("Bare metal", "newlib"),
-    ("WebAssembly", "emscripten"),
+const GROUPS: [(&str, &str, &str, &str); 8] = [
+    ("Linux (glibc)", "glibc", "GCC", "QEMU"),
+    ("Linux (musl)", "musl", "GCC", "QEMU"),
+    ("Android (bionic)", "API", "Clang", "QEMU"),
+    ("Windows", "MinGW-w64", "GCC", "Wine"),
+    ("BSD", "libc", "GCC", "Runner"),
+    ("Solaris and illumos", "libc", "GCC", "Runner"),
+    ("Bare metal", "newlib", "GCC", "QEMU"),
+    ("WebAssembly", "emscripten", "Clang", "Runner"),
 ];
 const OTHER_TOOLS: [(&str, &str); 4] = [
     ("gfortran", "GFortran"),
@@ -79,14 +79,23 @@ pub fn versions_row(
         (Some(release), Some(api)) => format!("{api} (Android {release})"),
         _ => na("libc"),
     };
+    let (_, _, group_cc, group_runner) =
+        group(&target.alt()).map_or(("", "", "", ""), |group| GROUPS[group]);
+    let named = |name: &str, header: &str, version: &str| {
+        if name == header {
+            version.to_owned()
+        } else {
+            format!("{name} {version}")
+        }
+    };
     let cc = match (get("cc-family"), get("cc")) {
-        (Some("gcc"), Some(cc)) => format!("GCC {cc}"),
-        (Some("clang"), Some(cc)) => format!("Clang {cc}"),
+        (Some("gcc"), Some(cc)) => named("GCC", group_cc, cc),
+        (Some("clang"), Some(cc)) => named("Clang", group_cc, cc),
         _ => na("cc"),
     };
     let runner = match (get("qemu"), get("wine")) {
-        (Some(qemu), _) => format!("QEMU {qemu}"),
-        (None, Some(wine)) => format!("Wine {wine}"),
+        (Some(qemu), _) => named("QEMU", group_runner, qemu),
+        (None, Some(wine)) => named("Wine", group_runner, wine),
         (None, None) => "N/A".to_owned(),
     };
     let cxx = if get("cxx") == Some("true") {
@@ -233,13 +242,13 @@ pub fn update_versions(
     }
     let mut table = vec!["<table>".to_owned()];
     for (group, rows) in grouped {
-        let (heading, libc) = GROUPS[group];
+        let (heading, libc, cc, runner) = GROUPS[group];
         table.push(format!(
             "<tr><th colspan=\"7\" align=\"left\">{heading}</th></tr>"
         ));
         table.push(format!(
-            "<tr><th>Target</th><th>{libc}</th><th>Compiler</th><th>C++</th><th>Runner</th>\
-             <th><code>test</code></th><th>Other tools</th></tr>"
+            "<tr><th>Target</th><th>{libc}</th><th>{cc}</th><th>C++</th><th>{runner}</th>\
+             <th><code>test</code></th><th width=\"200\">Other tools</th></tr>"
         ));
         table.extend(rows);
     }
@@ -287,7 +296,7 @@ mod tests {
         assert_eq!(row_name(&row), Some("aarch64-linux-android"));
         assert_eq!(row_footnote(&row), " [1]");
         assert!(row.contains(">28 (Android 9)<"));
-        assert!(row.contains(">Clang 14.0.6<"));
+        assert!(row.contains("<td>14.0.6</td>"));
         assert!(row.contains("<summary>Ubuntu 24.04</summary>"));
         assert!(row.contains("<tr><td>CMake</td><td>3.23.1</td></tr>"));
         assert!(!row.contains("GFortran"));
