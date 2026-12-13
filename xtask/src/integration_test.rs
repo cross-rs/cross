@@ -12,7 +12,9 @@ use std::process::Command;
 use clap::{Args, ValueEnum};
 use cross::shell::MessageInfo;
 
+use crate::build_docker_image;
 use crate::test_util::{Steps, binary_path, command, image_var};
+use crate::util::ImageTarget;
 
 #[derive(Args, Debug)]
 pub struct IntegrationTest {
@@ -24,6 +26,9 @@ pub struct IntegrationTest {
     /// Image to test, sets `CROSS_TARGET_<TARGET>_IMAGE`.
     #[clap(long)]
     image: Option<String>,
+    /// Build the image with `build-docker-image` and test it.
+    #[clap(long, conflicts_with = "image")]
+    build: bool,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -68,7 +73,18 @@ impl Tester<'_> {
     }
 }
 
-pub fn integration_test(args: IntegrationTest, msg_info: &mut MessageInfo) -> cross::Result<()> {
+pub fn integration_test(
+    mut args: IntegrationTest,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<()> {
+    if args.build {
+        let engine = crate::get_container_engine(
+            matches!(args.test, Test::Podman).then_some("podman"),
+            msg_info,
+        )?;
+        let target: ImageTarget = args.target.parse()?;
+        args.image = Some(build_docker_image::build_local(&target, &engine, msg_info)?);
+    }
     let mut tester = Tester {
         msg_info,
         title: args

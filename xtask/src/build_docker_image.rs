@@ -6,12 +6,13 @@ use crate::test_util::{gha_escape, strip_ansi};
 use crate::util::{
     DEFAULT_PLATFORMS, cargo_metadata, get_matrix, gha_error, gha_output, gha_print,
 };
-use clap::Args;
+use clap::Parser;
 use cross::docker::{self, BuildCommandExt, BuildResultExt, ImagePlatform, Progress};
 use cross::shell::MessageInfo;
 use cross::{CommandExt, Stream, ToUtf8};
+use eyre::Context;
 
-#[derive(Args, Debug)]
+#[derive(Parser, Debug)]
 pub struct BuildDockerImage {
     #[clap(long, hide = true, env = "GITHUB_REF_TYPE")]
     pub ref_type: Option<String>,
@@ -372,6 +373,23 @@ pub fn build_docker_image(
         ));
     }
     Ok(())
+}
+
+pub fn build_local(
+    target: &ImageTarget,
+    engine: &docker::Engine,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<String> {
+    let args = BuildDockerImage::try_parse_from([
+        "build-docker-image",
+        "--tag",
+        "local",
+        &target.to_string(),
+    ])?;
+    let image = target.image_name(&args.repository.to_lowercase(), "local");
+    build_docker_image(args, engine, msg_info)
+        .wrap_err_with(|| format!("failed to build image for `{target}`"))?;
+    Ok(image)
 }
 
 /// The last lines of the buildkit step that failed and its error, from `--progress plain` output

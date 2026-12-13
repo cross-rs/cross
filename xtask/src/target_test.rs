@@ -8,6 +8,7 @@ use clap::Args;
 use clap::builder::BoolishValueParser;
 use cross::shell::MessageInfo;
 
+use crate::build_docker_image;
 use crate::util::{ImageTarget, get_matrix};
 
 #[derive(Args, Debug)]
@@ -17,6 +18,9 @@ pub struct TargetTest {
     /// Image to test, sets `CROSS_TARGET_<TARGET>_IMAGE`.
     #[clap(long)]
     image: Option<String>,
+    /// Build the image with `build-docker-image` and test it.
+    #[clap(long, conflicts_with = "image")]
+    build: bool,
     /// Override `std` from targets.toml.
     #[clap(long, value_parser = BoolishValueParser::new())]
     std: Option<bool>,
@@ -41,7 +45,7 @@ pub struct TargetTest {
 }
 
 pub fn target_test(
-    args: TargetTest,
+    mut args: TargetTest,
     toolchain: Option<&str>,
     msg_info: &mut MessageInfo,
 ) -> cross::Result<()> {
@@ -54,6 +58,14 @@ pub fn target_test(
             "`{}` is disabled in targets.toml",
             args.target
         ))?;
+    }
+    if args.build {
+        let engine = crate::get_container_engine(None, msg_info)?;
+        args.image = Some(build_docker_image::build_local(
+            &args.target,
+            &engine,
+            msg_info,
+        )?);
     }
     let target = args.target.clone();
     match ci_target.target.as_str() {
