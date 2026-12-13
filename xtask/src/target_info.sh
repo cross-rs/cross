@@ -21,10 +21,40 @@ if [[ "${VERBOSE}" == 1 ]]; then
     set -x
 fi
 
+# === target ===
+
 # shellcheck disable=SC2153
 target="${TARGET}"
 arch="${target//-*/}"
 sysroot="${CROSS_SYSROOT%/}"
+compiler_suffix="${target//-/_}"
+cc_var="CC_${compiler_suffix}"
+cxx_var="CXX_${compiler_suffix}"
+
+# the arch as used in the `qemu-<arch>` binary names
+qarch="${arch}"
+case "${arch}" in
+    arm* | thumb*)
+        qarch="arm"
+        ;;
+    i*86)
+        qarch="i386"
+        ;;
+    powerpc)
+        qarch="ppc"
+        ;;
+    powerpc64)
+        qarch="ppc64"
+        ;;
+    powerpc64le)
+        qarch="ppc64le"
+        ;;
+    riscv64*)
+        qarch="riscv64"
+        ;;
+esac
+
+# === helpers ===
 
 extract_regex_version() {
     # executing shared libraries outputs to stderr, rest to stdout
@@ -111,8 +141,316 @@ readelf_libc_version() {
     readelf_all "${1}" | grep -oE "${2}" | grep -oE "[0-9]+(\.[0-9]+)+" | sort -V | tail -n 1
 }
 
+# === compiler ===
 
-# output variables
+select_compilers() {
+    case "${target}" in
+        x86_64-unknown-linux-gnu)
+            cc_bin="gcc"
+            cxx_bin="g++"
+            ;;
+        thumb*-none-eabi* | arm*-none-eabi*)
+            cc_bin=arm-none-eabi-gcc
+            cxx_bin=arm-none-eabi-g++
+            ;;
+        *-*-emscripten)
+            cc_bin="${EMSDK}/upstream/bin/clang"
+            cxx_bin="${cc_bin}"
+            ;;
+        *)
+            cc_bin="${!cc_var}"
+            cxx_bin="${!cxx_var}"
+            ;;
+    esac
+}
+
+detect_cc() {
+    local cc_regex
+    local cc_version
+    cc_version=$("${cc_bin}" --version 2>&1 | head -n 1 || true)
+    if [[ "${cc_version}" == *clang* ]]; then
+        cc_family=clang
+    else
+        cc_family=gcc
+    fi
+    case "${target}" in
+        *-*-android*)
+            cc_regex=".* clang version ([0-9]+.[0-9]+.[0-9]+) .*"
+            ;;
+        *-*-*-musl*)
+            cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-*-linux-gnu*)
+            cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-*-windows-gnu*)
+            # MinGW's gcc only reports its major version, eg: 13-posix
+            cc=$(package_version "${cc_bin}")
+            return
+            ;;
+        *-*-freebsd)
+            cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-*-netbsd)
+            cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-*-dragonfly)
+            cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-*-solaris)
+            cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-*-illumos)
+            cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-*-emscripten)
+            cc_regex="clang version ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *-none-*)
+            cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
+            ;;
+        *)
+            echo "TODO: Currently unsupported"  1>&2
+            exit 1
+            ;;
+    esac
+    cc=$(extract_regex_version "${cc_bin}" "${cc_regex}" compiler)
+}
+
+detect_cxx() {
+    local cxx_flags=()
+    if ! command -v "${cxx_bin}" &>/dev/null; then
+        return
+    fi
+    # test we can compile a c++ program that requires the c++ stdlib
+    cat <<EOT >> main.cc
+#include <iostream>
+int main() {
+    std::cout << "Testing this" << std::endl;
+}
+EOT
+    if [[ "${target}" == *-none-* ]]; then
+        cxx_flags=("${cxx_flags[@]}" "-nostartfiles")
+    fi
+    if [[ "${target}" == *-*-emscripten ]]; then
+        # need to switch to the real c++ compiler here, not the wrapper
+        cxx_bin=emcc
+        # shellcheck disable=SC2206
+        cxx_flags=($EMCC_CFLAGS)
+    fi
+    if "${cxx_bin}" "${cxx_flags[@]}" main.cc >/dev/null 2>&1; then
+        cxx=true
+    fi
+}
+
+# === libc ===
+
+detect_libc() {
+    local libdir
+    local libc_cmd
+    local libc_regex
+    local version
+    local pkg
+    case "${target}" in
+        *-*-android*)
+            android_api="${CROSS_ANDROID_SDK:-}"
+            case "${android_api}" in
+                21) libc=5.0 ;;
+                22) libc=5.1 ;;
+                23) libc=6.0 ;;
+                24) libc=7.0 ;;
+                25) libc=7.1 ;;
+                26) libc=8.0 ;;
+                27) libc=8.1 ;;
+                28) libc=9 ;;
+                29) libc=10 ;;
+                30) libc=11 ;;
+                31) libc=12 ;;
+                32) libc=12L ;;
+                33) libc=13 ;;
+            esac
+            ;;
+        *-*-*-musl*)
+            if [ -n "${sysroot}" ]; then
+                libdir="${sysroot}/usr/lib"
+            else
+                libdir="/usr/local/${!cc_var//-gcc/}/lib"
+            fi
+            libc_regex=".*Version ([0-9]+.[0-9]+.[0-9]+).*"
+            if [[ "${arch}" = i[3-7]86 ]] || [ "${arch}" == x86_64 ]; then
+                libc_cmd="${libdir}/libc.so"
+            else
+                libc_cmd="qemu-${qarch} ${libdir}/libc.so"
+                if ! command -v "qemu-${qarch}" &>/dev/null; then
+                    echo "Unable to get qemu version for ${target}: qemu not found." 1>&2
+                    exit 1
+                fi
+            fi
+            libc=$(extract_regex_version "${libc_cmd}" "${libc_regex}" libc)
+            ;;
+        *-*-linux-gnu*)
+            libdir=$(dirname "$(readlink -f "$("${cc_bin}" -print-file-name=libc.so.6)")")
+            libc=$(max_glibc_version "${libdir}")
+            ;;
+        *-*-windows-gnu)
+            libc=$(grep -E "define __MINGW64_VERSION_(MAJOR|MINOR|BUGFIX) " "${sysroot}/include/_mingw_mac.h" \
+                | awk '{ print $3 }' | paste -sd . -)
+            ;;
+        *-*-freebsd)
+            # we write the FreeBSD version to /opt/freebsd-version
+            # the symbol versioning can be found here:
+            #   https://wiki.freebsd.org/SymbolVersioning
+            version=$(cat /opt/freebsd-version)
+            if [[ "${version}" =~ ([0-9]+)\.([0-9]+)" ("[A-Za-z0-9]+")" ]]; then
+                case "${BASH_REMATCH[1]}" in
+                    7)
+                        libc="1.0"
+                        ;;
+                    8)
+                        libc="1.1"
+                        ;;
+                    9)
+                        libc="1.2"
+                        ;;
+                    10)
+                        libc="1.3"
+                        ;;
+                    11)
+                        libc="1.4"
+                        ;;
+                    12)
+                        libc="1.5"
+                        ;;
+                    13)
+                        libc="1.6"
+                        ;;
+                    14)
+                        libc="1.7"
+                        ;;
+                    *)
+                        echo "Invalid FreeBSD version, got ${BASH_REMATCH[1]}.${BASH_REMATCH[2]}." 1>&2
+                        exit 1
+                        ;;
+                esac
+            else
+                echo "Unable to get libc version for ${target}: invalid FreeBSD release found." 1>&2
+                exit 1
+            fi
+            ;;
+        *-*-netbsd)
+            libc=$(readelf_libc_version "${sysroot}/lib/libc.so" "NetBSD[[:space:]]+0x[0-9a-f]+[[:space:]]+IDENT [0-9]+ \([0-9.]+\)")
+            ;;
+        *-*-dragonfly)
+            # we write the Dragonfly version to /opt/dragonfly-version
+            version=$(cat /opt/dragonfly-version)
+            if [[ "${version}" =~ ([0-9]+)\.([0-9]+)\.([0-9]+)"_REL" ]]; then
+                libc="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+            else
+                echo "Unable to get libc version for ${target}: invalid Dragonfly release found." 1>&2
+                exit 1
+            fi
+            ;;
+        *-*-solaris | *-*-illumos)
+            libc=$(readelf_libc_version "${sysroot}/lib/libc.so" "ABS SUNW_[0-9.]+")
+            ;;
+        *-*-emscripten)
+            # we want the emsdk version, which is the image version
+            libc_cmd=emcc
+            libc_regex="emcc \(.* GNU ld) ([0-9]+.[0-9]+.[0-9]+).*"
+            libc=$(extract_regex_version "${libc_cmd}" "${libc_regex}" libc)
+            ;;
+        thumb*-none-eabi* | arm*-none-eabi*)
+            # newlib kinda sucks. just query for the install package
+            pkg=$(dpkg --get-selections | grep -v deinstall | grep newlib | head -n 1)
+            pkg=$(echo "${pkg}" | cut -f 1)
+            version=$(dpkg-query --showformat='${Version}' --show "${pkg}")
+            if [[ "${version}" =~ ([0-9]+)"."([0-9]+)"."([0-9]+)[^0-9].* ]]; then
+                libc="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+            else
+                echo "Unable to get libc version for ${target}: invalid THUMB release found." 1>&2
+                exit 1
+            fi
+            ;;
+        *)
+            echo "TODO: Currently unsupported" 1>&2
+            exit 1
+            ;;
+    esac
+}
+
+# === other tools ===
+
+detect_qemu() {
+    if command -v "qemu-${qarch}" &>/dev/null; then
+        qemu=$(extract_regex_version "qemu-${qarch}" "qemu-${qarch} version ([0-9]+.[0-9]+.[0-9]+).*" qemu)
+    fi
+}
+
+detect_wine() {
+    if command -v wine &>/dev/null; then
+        wine=$(extract_regex_version wine "wine-([0-9]+\.[0-9]+(\.[0-9]+)?)" wine)
+    fi
+}
+
+detect_gfortran() {
+    local fc_bin="${cc_bin/gcc/gfortran}"
+    if [[ "${cc_bin}" == *gcc* ]] && command -v "${fc_bin}" &>/dev/null; then
+        # gcc 7+ uses `-dumpfullversion`, older ones fall back to `-dumpversion`
+        gfortran=$("${fc_bin}" -dumpfullversion -dumpversion)
+        if [[ "${gfortran}" != *.* ]]; then
+            gfortran=$(package_version "${fc_bin}")
+        fi
+    fi
+}
+
+detect_os() {
+    # shellcheck source=/dev/null
+    os=$(. /etc/os-release && echo "${ID} ${VERSION_ID}")
+}
+
+detect_binutils() {
+    local ld_bin="${CROSS_TOOLCHAIN_PREFIX:-}ld"
+    local ld_version
+    local last
+    if [[ "${target}" == *-emscripten ]] || ! command -v "${ld_bin}" &>/dev/null; then
+        return
+    fi
+    ld_version=$("${ld_bin}" --version | head -n 1)
+    if [[ "${ld_version}" != "GNU ld"* ]]; then
+        return
+    fi
+    # the version is the last word of `ld --version`; snapshot builds append a
+    # date (eg 2.47.20260726), which is dropped
+    binutils="${ld_version##* }"
+    binutils="${binutils%%-*}"
+    last="${binutils##*.}"
+    if [ "${#last}" -eq 8 ]; then
+        binutils="${binutils%.*}"
+    fi
+}
+
+detect_cmake() {
+    if command -v cmake &>/dev/null; then
+        cmake=$(cmake --version | head -n 1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+")
+    fi
+}
+
+detect_libclang() {
+    if command -v dpkg-query &>/dev/null; then
+        # one line per matching package, eg:
+        #       install ok installed 1:18.1.3-1ubuntu1
+        libclang=$(dpkg-query --showformat='${Status} ${Version}\n' --show 'libclang-[0-9]*-dev' 2>/dev/null \
+            | grep "^install ok installed" | cut -d ' ' -f 4 | sort -V | tail -n 1 || true)
+        libclang=$(clean_package_version "${libclang}")
+    elif command -v rpm &>/dev/null; then
+        libclang=$(rpm -q --queryformat '%{VERSION}' clang-devel 2>/dev/null || true)
+    fi
+}
+
+# === main ===
+
+cc_bin=
+cxx_bin=
 libc=
 cc=
 cc_family=
@@ -126,314 +464,17 @@ cmake=
 libclang=
 android_api=
 
-# select toolchain information
-compiler_suffix="${target//-/_}"
-cc_var="CC_${compiler_suffix}"
-cxx_var="CXX_${compiler_suffix}"
-cc_regex=
-case "${target}" in
-    *-*-android*)
-        cc_regex=".* clang version ([0-9]+.[0-9]+.[0-9]+) .*"
-        ;;
-    *-*-*-musl*)
-        cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-*-linux-gnu*)
-        cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-*-windows-gnu*)
-        # MinGW's gcc only reports its major version, eg: 13-posix
-        ;;
-    *-*-freebsd)
-        cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-*-netbsd)
-        cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-*-dragonfly)
-        cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-*-solaris)
-        cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-*-illumos)
-        cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-*-emscripten)
-        cc_regex="clang version ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *-none-*)
-        cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
-        ;;
-    *)
-        echo "TODO: Currently unsupported"  1>&2
-        exit 1
-        ;;
-esac
-
-# select qemu arch
-qarch="${arch}"
-case "${arch}" in
-    arm* | thumb*)
-        qarch="arm"
-        ;;
-    i*86)
-        qarch="i386"
-        ;;
-    powerpc)
-        qarch="ppc"
-        ;;
-    powerpc64)
-        qarch="ppc64"
-        ;;
-    powerpc64le)
-        qarch="ppc64le"
-        ;;
-    riscv64*)
-        qarch="riscv64"
-        ;;
-esac
-qemu_regex="qemu-${qarch} version ([0-9]+.[0-9]+.[0-9]+).*"
-
-# evaluate our toolchain info
-cc_bin=
-cxx_bin=
-case "${target}" in
-    x86_64-unknown-linux-gnu)
-        cc_bin="gcc"
-        cxx_bin="g++"
-        ;;
-    thumb*-none-eabi* | arm*-none-eabi*)
-        # the ARM/THUMB targets don't have a CC_${compiler_suffix}
-        cc_bin=arm-none-eabi-gcc
-        cxx_bin=arm-none-eabi-g++
-        ;;
-    *-*-emscripten)
-        cc_bin="${EMSDK}/upstream/bin/clang"
-        cxx_bin="${cc_bin}"
-        ;;
-    *)
-        cc_bin="${!cc_var}"
-        cxx_bin="${!cxx_var}"
-        ;;
-esac
-cc_version=$("${cc_bin}" --version 2>&1 | head -n 1 || true)
-if [[ "${cc_version}" == *clang* ]]; then
-    cc_family=clang
-else
-    cc_family=gcc
-fi
-if [[ "${target}" == *-*-windows-gnu* ]]; then
-    cc=$(package_version "${cc_bin}")
-else
-    cc=$(extract_regex_version "${cc_bin}" "${cc_regex}" compiler)
-fi
-if command -v "${cxx_bin}" &>/dev/null; then
-    # test we can compile a c++ program that requires the c++ stdlib
-    cat <<EOT >> main.cc
-#include <iostream>
-int main() {
-    std::cout << "Testing this" << std::endl;
-}
-EOT
-    cxx_flags=()
-    if [[ "${target}" == *-none-* ]]; then
-        cxx_flags=("${cxx_flags[@]}" "-nostartfiles")
-    fi
-    if [[ "${target}" == *-*-emscripten ]]; then
-        # need to switch to the real c++ compiler here, not the wrapper
-        cxx_bin=emcc
-        # shellcheck disable=SC2206
-        cxx_flags=($EMCC_CFLAGS)
-    fi
-    if "${cxx_bin}" "${cxx_flags[@]}" main.cc >/dev/null 2>&1; then
-        cxx=true
-    fi
-fi
-
-case "${target}" in
-    *-*-android*)
-        android_api="${CROSS_ANDROID_SDK:-}"
-        case "${android_api}" in
-            21) libc=5.0 ;;
-            22) libc=5.1 ;;
-            23) libc=6.0 ;;
-            24) libc=7.0 ;;
-            25) libc=7.1 ;;
-            26) libc=8.0 ;;
-            27) libc=8.1 ;;
-            28) libc=9 ;;
-            29) libc=10 ;;
-            30) libc=11 ;;
-            31) libc=12 ;;
-            32) libc=12L ;;
-            33) libc=13 ;;
-        esac
-        ;;
-    *-*-*-musl*)
-        if [ -n "${sysroot}" ]; then
-            libdir="${sysroot}/usr/lib"
-        else
-            toolchain_prefix="${!cc_var//-gcc/}"
-            libdir="/usr/local/${toolchain_prefix}/lib"
-        fi
-        libc_regex=".*Version ([0-9]+.[0-9]+.[0-9]+).*"
-        if [[ "${arch}" = i[3-7]86 ]] || [ "${arch}" == x86_64 ]; then
-            libc_cmd="${libdir}/libc.so"
-        else
-            libc_cmd="qemu-${qarch} ${libdir}/libc.so"
-            if ! command -v "qemu-${qarch}" &>/dev/null; then
-                echo "Unable to get qemu version for ${target}: qemu not found." 1>&2
-                exit 1
-            fi
-        fi
-        libc=$(extract_regex_version "${libc_cmd}" "${libc_regex}" libc)
-        ;;
-    *-*-linux-gnu*)
-        libdir=$(dirname "$(readlink -f "$("${cc_bin}" -print-file-name=libc.so.6)")")
-        libc=$(max_glibc_version "${libdir}")
-        ;;
-    *-*-windows-gnu)
-        libc=$(grep -E "define __MINGW64_VERSION_(MAJOR|MINOR|BUGFIX) " "${sysroot}/include/_mingw_mac.h" \
-            | awk '{ print $3 }' | paste -sd . -)
-        ;;
-    *-*-freebsd)
-        # we write the FreeBSD version to /opt/freebsd-version
-        # the symbol versioning can be found here:
-        #   https://wiki.freebsd.org/SymbolVersioning
-        version=$(cat /opt/freebsd-version)
-        if [[ "${version}" =~ ([0-9]+)\.([0-9]+)" ("[A-Za-z0-9]+")" ]]; then
-            major_version="${BASH_REMATCH[1]}"
-            minor_version="${BASH_REMATCH[2]}"
-            case "${major_version}" in
-                7)
-                    libc="1.0"
-                    ;;
-                8)
-                    libc="1.1"
-                    ;;
-                9)
-                    libc="1.2"
-                    ;;
-                10)
-                    libc="1.3"
-                    ;;
-                11)
-                    libc="1.4"
-                    ;;
-                12)
-                    libc="1.5"
-                    ;;
-                13)
-                    libc="1.6"
-                    ;;
-                14)
-                    libc="1.7"
-                    ;;
-                *)
-                    echo "Invalid FreeBSD version, got ${major_version}.${minor_version}." 1>&2
-                    exit 1
-                    ;;
-            esac
-        else
-            echo "Unable to get libc version for ${target}: invalid FreeBSD release found." 1>&2
-            exit 1
-        fi
-        ;;
-    *-*-netbsd)
-        libc=$(readelf_libc_version "${sysroot}/lib/libc.so" "NetBSD[[:space:]]+0x[0-9a-f]+[[:space:]]+IDENT [0-9]+ \([0-9.]+\)")
-        ;;
-    *-*-dragonfly)
-        # we write the Dragonfly version to /opt/dragonfly-version
-        version=$(cat /opt/dragonfly-version)
-        if [[ "${version}" =~ ([0-9]+)\.([0-9]+)\.([0-9]+)"_REL" ]]; then
-            major_version="${BASH_REMATCH[1]}"
-            minor_version="${BASH_REMATCH[2]}"
-            patch_version="${BASH_REMATCH[3]}"
-            libc="${major_version}.${minor_version}.${patch_version}"
-        else
-            echo "Unable to get libc version for ${target}: invalid Dragonfly release found." 1>&2
-            exit 1
-        fi
-        ;;
-    *-*-solaris | *-*-illumos)
-        libc=$(readelf_libc_version "${sysroot}/lib/libc.so" "ABS SUNW_[0-9.]+")
-        ;;
-    *-*-emscripten)
-        # we want the emsdk version, which is the image version
-        libc_cmd=emcc
-        libc_regex="emcc \(.* GNU ld) ([0-9]+.[0-9]+.[0-9]+).*"
-        libc=$(extract_regex_version "${libc_cmd}" "${libc_regex}" libc)
-        ;;
-    thumb*-none-eabi* | arm*-none-eabi*)
-        # newlib kinda sucks. just query for the install package
-        pkg=$(dpkg --get-selections | grep -v deinstall | grep newlib | head -n 1)
-        pkg=$(echo "${pkg}" | cut -f 1)
-        version=$(dpkg-query --showformat='${Version}' --show "${pkg}")
-        if [[ "${version}" =~ ([0-9]+)"."([0-9]+)"."([0-9]+)[^0-9].* ]]; then
-            major_version="${BASH_REMATCH[1]}"
-            minor_version="${BASH_REMATCH[2]}"
-            patch_version="${BASH_REMATCH[3]}"
-            libc="${major_version}.${minor_version}.${patch_version}"
-        else
-            echo "Unable to get libc version for ${target}: invalid THUMB release found." 1>&2
-            exit 1
-        fi
-        ;;
-    *)
-        echo "TODO: Currently unsupported" 1>&2
-        exit 1
-        ;;
-esac
-
-if command -v "qemu-${qarch}" &>/dev/null; then
-    qemu=$(extract_regex_version "qemu-${qarch}" "${qemu_regex}" qemu)
-fi
-
-if command -v wine &>/dev/null; then
-    wine=$(extract_regex_version wine "wine-([0-9]+\.[0-9]+(\.[0-9]+)?)" wine)
-fi
-
-fc_bin="${cc_bin/gcc/gfortran}"
-if [[ "${cc_bin}" == *gcc* ]] && command -v "${fc_bin}" &>/dev/null; then
-    # gcc 7+ uses `-dumpfullversion`, older ones fall back to `-dumpversion`
-    gfortran=$("${fc_bin}" -dumpfullversion -dumpversion)
-    if [[ "${gfortran}" != *.* ]]; then
-        gfortran=$(package_version "${fc_bin}")
-    fi
-fi
-
-# shellcheck source=/dev/null
-os=$(. /etc/os-release && echo "${ID} ${VERSION_ID}")
-
-ld_bin="${CROSS_TOOLCHAIN_PREFIX:-}ld"
-if [[ "${target}" != *-emscripten ]] && command -v "${ld_bin}" &>/dev/null; then
-    ld_version=$("${ld_bin}" --version | head -n 1)
-    if [[ "${ld_version}" == "GNU ld"* ]]; then
-        # the version is the last word of `ld --version`; snapshot builds append a
-        # date (eg 2.47.20260726), which is dropped
-        binutils="${ld_version##* }"
-        binutils="${binutils%%-*}"
-        last="${binutils##*.}"
-        if [ "${#last}" -eq 8 ]; then
-            binutils="${binutils%.*}"
-        fi
-    fi
-fi
-
-if command -v cmake &>/dev/null; then
-    cmake=$(cmake --version | head -n 1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+")
-fi
-
-if command -v dpkg-query &>/dev/null; then
-    # one line per matching package, eg:
-    #       install ok installed 1:18.1.3-1ubuntu1
-    libclang=$(dpkg-query --showformat='${Status} ${Version}\n' --show 'libclang-[0-9]*-dev' 2>/dev/null \
-        | grep "^install ok installed" | cut -d ' ' -f 4 | sort -V | tail -n 1 || true)
-    libclang=$(clean_package_version "${libclang}")
-elif command -v rpm &>/dev/null; then
-    libclang=$(rpm -q --queryformat '%{VERSION}' clang-devel 2>/dev/null || true)
-fi
+select_compilers
+detect_cc
+detect_cxx
+detect_libc
+detect_qemu
+detect_wine
+detect_gfortran
+detect_os
+detect_binutils
+detect_cmake
+detect_libclang
 
 print_version libc "${libc}"
 print_version cc "${cc}"
