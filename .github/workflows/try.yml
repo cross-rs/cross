@@ -3,9 +3,53 @@ on:
   issue_comment:
     types: [created]
 jobs:
+  check-command:
+    runs-on: ubuntu-latest
+    if: github.event.issue.pull_request && contains(github.event.comment.body, '/ci try')
+    outputs:
+      try: ${{ steps.check.outputs.try }}
+      ref: ${{ steps.ref.outputs.ref }}
+      member: ${{ github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'OWNER' }}
+    steps:
+      # keep in sync with `find_try_command` in xtask/src/ci/target_matrix.rs
+      - name: Check for command
+        id: check
+        run: |
+          if grep -qE '^`*/ci try([[:space:]`]|$)' <<< "${COMMENT_BODY//$'\r'/}"; then
+            echo "try=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+      - name: Pick ref
+        id: ref
+        if: steps.check.outputs.try == 'true'
+        run: |
+          retry() { for _ in 1 2 3 4 5; do "$@" && return; sleep 3; done; }
+          get_mergeable() {
+            mergeable=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_ID" --jq .mergeable) && [[ "$mergeable" != null ]]
+          }
+          retry get_mergeable
+          if [[ "$mergeable" == false ]]; then
+            echo "ref=head" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=merge" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_ID: ${{ github.event.issue.number }}
+  reject:
+    runs-on: ubuntu-latest
+    needs: check-command
+    if: needs.check-command.outputs.try == 'true' && needs.check-command.outputs.member != 'true'
+    steps:
+      - run: gh pr comment "$PR_ID" --repo "$GITHUB_REPOSITORY" --body "\`/ci try\` can only be used by members of ${{ github.repository_owner }}."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_ID: ${{ github.event.issue.number }}
   acknowledge:
     runs-on: ubuntu-latest
-    if: github.event.issue.pull_request && (github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'OWNER') && (contains(toJson(github.event.comment.body), '\n/ci try') || startsWith(github.event.comment.body, '/ci try'))
+    needs: check-command
+    if: needs.check-command.outputs.try == 'true' && needs.check-command.outputs.member == 'true'
     steps:
       - uses: actions/checkout@v3
       - name: Acknowledge command
@@ -17,16 +61,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         continue-on-error: true
   try:
-    if: github.event.issue.pull_request && (github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'OWNER') && (contains(toJson(github.event.comment.body), '\n/ci try') || startsWith(github.event.comment.body, '/ci try'))
+    needs: check-command
+    if: needs.check-command.outputs.try == 'true' && needs.check-command.outputs.member == 'true'
     uses: ./.github/workflows/ci.yml
     with:
-      matrix-args: try --comment "${{ github.event.comment.body }}" --pr ${{ github.event.issue.number }}
-      checkout-ref: refs/pull/${{ github.event.issue.number }}/head
+      matrix-args: try --pr ${{ github.event.issue.number }}
+      try-comment: ${{ github.event.comment.body }}
+      checkout-ref: refs/pull/${{ github.event.issue.number }}/${{ needs.check-command.outputs.ref }}
   comment:
     needs: [try, acknowledge]
     if: always() && needs.try.result != 'skipped'
     runs-on: ubuntu-latest
     steps:
+      # NOTE: PR can't change try.jq since we checkout in issue_comment context
       - uses: actions/checkout@v3
       - name: Minimize existing comments
         run: |
@@ -37,31 +84,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         continue-on-error: true
-      # comment on the PR with the result and links to the logs using gh cli
-      # Something like `### Try build: [{result}]({link_to_logs})`
-      # the url to the logs are on jobs[name="try"].url gathered with `gh run view ${{ github.run_id }} --json jobs`
       - name: Comment on PR
         run: |
-          PR_ID=${{ github.event.issue.number }}
-          gh run view ${{ github.run_id }} --json jobs |\
-          jq -r --arg pr_id "$PR_ID" --arg comment "${{ github.event.comment.html_url }}" '
-          def box: .conclusion | if . == "success" then "✔️ " elif . == "skipped" then "🛇 " else "❌ " end;
-          def reason: if .conclusion == "failure" and (.steps | length > 0) then .steps[] | select(.conclusion == "failure") | .name else "" end;
-          def job_to_md: . | "- [\(.name)](\(.url)?pr=\($pr_id)\(.conclusion | if . == "success" then "#step:10:1)" else "#)" end) - \(box) \(reason)";
-          def wrap_if_needed:
-            (.[0].conclusion | if . == "success" then "#### Successful Jobs\n\n" else "#### Failed Jobs\n\n" end) +
-            if length > 10 then
-              "<details>\n<summary>List</summary>\n\n\(map(job_to_md) | join("\n"))\n\n</details>\n"
-            else
-              map(job_to_md) | join("\n") + "\n"
-            end;
-          "<!--try-conclusion-comment-->\n## [Try](\(.jobs[] | select(.name == "try / generate-matrix") | .url + "#step:4:18")) run for [comment](\($comment))\n\n" +
-          "\(.jobs[] | select(.name == "try / conclusion") | job_to_md)\n\n" +
-          ([.jobs[] | select(.name | startswith("try / target")) | select(.name | contains("matrix.pretty") | not ) | . as $job |
-          {conclusion: $job.conclusion, name: ($job.name | capture("\\((?<name>[^,]+),.*") | .name), url: $job.url, steps: $job.steps } ] |
-          group_by(if .conclusion == "success" then "success" else "failure" end) |
-          map(wrap_if_needed) |
-          join("\n"))' |\
-          gh pr comment "$PR_ID" --body "$(< /dev/stdin)"
+          gh run view "$RUN_ID" --json jobs > "$RUNNER_TEMP/jobs.json"
+          # annotations, for the steps in `cargo xtask target-test` that failed
+          jq -r '.jobs[] | select(.conclusion == "failure") | .databaseId' "$RUNNER_TEMP/jobs.json" | head -n 100 |
+          while read -r job_id; do
+            gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations" < /dev/null |
+              jq -c --arg id "$job_id" '{($id): .}'
+          done | jq -s 'add // {}' > "$RUNNER_TEMP/annotations.json"
+
+          jq -r -f .github/workflows/try.jq \
+            --arg pr_id "$PR_ID" \
+            --arg comment "$COMMENT_URL" \
+            --arg try_error "$TRY_ERROR" \
+            --argjson annotations "$(< "$RUNNER_TEMP/annotations.json")" \
+            "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR_ID" --body-file "$RUNNER_TEMP/comment.md"
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          PR_ID: ${{ github.event.issue.number }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          TRY_ERROR: ${{ needs.try.outputs.try-error }}
