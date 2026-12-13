@@ -108,6 +108,12 @@ max_solaris_libc_version() {
     echo "${result}"
 }
 
+print_version() {
+    if [ -n "${2}" ]; then
+        echo "${1}=${2}"
+    fi
+}
+
 readelf_all() {
     # weirdly, readelf -a can produce a non-zero error code.
     set +e
@@ -248,7 +254,7 @@ EOT
         cxx_flags=($EMCC_CFLAGS)
     fi
     if "${cxx_bin}" "${cxx_flags[@]}" main.cc >/dev/null 2>&1; then
-        cxx=1
+        cxx=true
     fi
 fi
 
@@ -411,31 +417,7 @@ if command -v "qemu-${qarch}" &>/dev/null; then
     qemu=$(extract_regex_version "qemu-${qarch}" "${qemu_regex}" qemu)
 fi
 
-# format our output
-printf "| %-36s |" "\`${target}\`"
-if [ "$libc" != "" ]; then
-    printf " %-6s |" "${libc}"
-else
-    printf " N/A    |"
-fi
-if [ "$cc" != "" ]; then
-    printf " %-7s |" "${cc}"
-else
-    printf " N/A     |"
-fi
-if [ "$cxx" != "" ]; then
-    printf " ✓   |"
-else
-    printf "     |"
-fi
-if [ "$qemu" != "" ]; then
-    printf " %-5s |" "${qemu}"
-else
-    printf " N/A   |"
-fi
-if [ "${HAS_TEST}" != "" ]; then
-    printf "   ✓    |"
-else
-    printf "       |"
-fi
-printf "\n"
+print_version libc "${libc}"
+print_version cc "${cc}"
+print_version cxx "${cxx}"
+print_version qemu "${qemu}"
