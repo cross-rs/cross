@@ -8,6 +8,7 @@ jobs:
     if: github.event.issue.pull_request && contains(github.event.comment.body, '/ci try')
     outputs:
       try: ${{ steps.check.outputs.try }}
+      ref: ${{ steps.ref.outputs.ref }}
       member: ${{ github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'OWNER' }}
     steps:
       # keep in sync with `find_try_command` in xtask/src/ci/target_matrix.rs
@@ -19,6 +20,23 @@ jobs:
           fi
         env:
           COMMENT_BODY: ${{ github.event.comment.body }}
+      - name: Pick ref
+        id: ref
+        if: steps.check.outputs.try == 'true'
+        run: |
+          retry() { for _ in 1 2 3 4 5; do "$@" && return; sleep 3; done; }
+          get_mergeable() {
+            mergeable=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_ID" --jq .mergeable) && [[ "$mergeable" != null ]]
+          }
+          retry get_mergeable
+          if [[ "$mergeable" == false ]]; then
+            echo "ref=head" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=merge" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_ID: ${{ github.event.issue.number }}
   reject:
     runs-on: ubuntu-latest
     needs: check-command
@@ -49,7 +67,7 @@ jobs:
     with:
       matrix-args: try --pr ${{ github.event.issue.number }}
       try-comment: ${{ github.event.comment.body }}
-      checkout-ref: refs/pull/${{ github.event.issue.number }}/merge
+      checkout-ref: refs/pull/${{ github.event.issue.number }}/${{ needs.check-command.outputs.ref }}
   comment:
     needs: [try, acknowledge]
     if: always() && needs.try.result != 'skipped'
