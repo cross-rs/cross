@@ -9,7 +9,8 @@
 #
 # in short, it recreates the table except for the test section in README.md.
 
-set -eo pipefail
+set -eEo pipefail
+trap 'echo "target_info.sh: line ${LINENO}: \`${BASH_COMMAND}\` failed for ${target}" 1>&2' ERR
 
 if [[ "${VERBOSE}" == 1 ]]; then
     set -x
@@ -18,14 +19,15 @@ fi
 # shellcheck disable=SC2153
 target="${TARGET}"
 arch="${target//-*/}"
+sysroot="${CROSS_SYSROOT%/}"
 
 extract_regex_version() {
     # executing shared libraries outputs to stderr, rest to stdout
-    version="$($1 --version 2>&1)"
+    version="$($1 --version 2>&1 || true)"
     if [[ "${version}" =~ $2 ]]; then
         echo "${BASH_REMATCH[1]}"
     else
-        echo "Unable to match $3 version info for ${target}." 1>&2
+        echo "Unable to match $3 version info for ${target}: \`${version%%$'\n'*}\`" 1>&2
         exit 1
     fi
 }
@@ -34,9 +36,15 @@ max_glibc_version() {
     # glibc versions have the following format:
     #   `libc-$major-$minor.so.$abi`, where the `.$abi` may be optional.
     # shellcheck disable=SC2207
-    local -a paths=( $(ls "${1}"/libc-[0-9]*.[0-9]*.so* 2>/dev/null)  )
+    local -a paths=( $(ls "${1}"/libc-[0-9]*.[0-9]*.so* 2>/dev/null || true)  )
     # shellcheck disable=SC2128
-    [ -z "$paths" ] && return 0
+    if [ -z "$paths" ]; then
+        # glibc 2.34+ no longer installs `libc-X.Y.so`, read its banner instead
+        if [ -f "${1}/libc.so.6" ]; then
+            grep -aoE "release version [0-9]+\.[0-9]+" "${1}/libc.so.6" | head -n 1 | cut -d ' ' -f 3
+        fi
+        return 0
+    fi
     local major=0
     local minor=0
     local version
@@ -66,46 +74,20 @@ max_glibc_version() {
     echo "${major}.${minor}"
 }
 
-max_solaris_libc_version() {
-    # solaris libc versions have the following format:
-    #  67: 0000000000000000     0 OBJECT  GLOBAL DEFAULT  ABS SUNW_1.21.1
-    local major=0
-    local minor=0
-    local patch=0
-    local version
-    local x
-    local y
-    local z
-    local is_larger
-
-    for version in "${@}"; do
-        x=$(echo "${version}" | cut -d '.' -f 1)
-        y=$(echo "${version}" | cut -d '.' -f 2)
-        z=$(echo "${version}" | cut -d '.' -f 3)
-        is_larger=
-
-        if [ "${x}" -gt "${major}" ]; then
-            is_larger=1
-        elif [ "${x}" -eq "${major}" ] && [ "${y}" -gt "${minor}" ]; then
-            is_larger=1
-        elif [ -z "${patch}" ]; then
-            is_larger=1
-        elif [ -n "${z}" ] && [ "${x}" -eq "${major}" ] && [ "${y}" -eq "${minor}" ] && [ "${z}" -gt "${patch}" ]; then
-            is_larger=1
-        fi
-
-        if [ -n "${is_larger}" ]; then
-            major="${x}"
-            minor="${y}"
-            patch="${z}"
-        fi
-    done
-
-    result="${major}.${minor}"
-    if [ -n "${patch}" ]; then
-        result="${result}.${patch}"
+# strips the epoch and debian revision, `1:18.1.3-1ubuntu1` -> `18.1.3`
+clean_package_version() {
+    if [[ "${1}" =~ ^([0-9]+:)?([0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
+        echo "${BASH_REMATCH[2]}"
     fi
-    echo "${result}"
+}
+
+# the version of the debian package that installed the given command
+package_version() {
+    local path
+    local package
+    path=$(readlink -f "$(command -v "${1}")")
+    package=$(dpkg -S "${path}" | head -n 1 | cut -d ':' -f 1)
+    clean_package_version "$(dpkg-query --showformat='${Version}' --show "${package}")"
 }
 
 print_version() {
@@ -116,22 +98,12 @@ print_version() {
 
 readelf_all() {
     # weirdly, readelf -a can produce a non-zero error code.
-    set +e
-    readelf -a "$1"
-    set -e
+    readelf -a "$1" || true
 }
 
-read_solaris_libc() {
-    # we can read the libc version from the libc symbols
-    # first, we need to use our compiler name to get the libdir
-    #    67: 0000000000000000     0 OBJECT  GLOBAL DEFAULT  ABS SUNW_1.21.1
-    # there will be many of these, so we want to grab the highest one.
-    local libc_so="${1}"
-    lines=$(readelf_all "${libc_so}" | grep 'ABS SUNW_')
-    lines=$(echo "${lines}" | grep -o 'ABS .*')
-    # shellcheck disable=SC2207
-    libc_versions=($(echo "$lines" | cut -d ' ' -f 2 | cut -d '_' -f 2))
-    max_solaris_libc_version "${libc_versions[@]}"
+# the highest version in the parts of `readelf -a` that match the pattern
+readelf_libc_version() {
+    readelf_all "${1}" | grep -oE "${2}" | grep -oE "[0-9]+(\.[0-9]+)+" | sort -V | tail -n 1
 }
 
 
@@ -151,15 +123,13 @@ case "${target}" in
         cc_regex=".* clang version ([0-9]+.[0-9]+.[0-9]+) .*"
         ;;
     *-*-*-musl*)
-        cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
+        cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
         ;;
     *-*-linux-gnu*)
         cc_regex=".*gcc \(.*\) ([0-9]+.[0-9]+.[0-9]+).*"
         ;;
     *-*-windows-gnu*)
-        # MinGW only reports major/minor versions, and can
-        # have a -posix or -win32 suffix, eg: 7.5-posix
-        cc_regex=".*gcc.* \(GCC\) ([0-9]+.[0-9]+).*"
+        # MinGW's gcc only reports its major version, eg: 13-posix
         ;;
     *-*-freebsd)
         cc_regex=".*gcc \(GCC\) ([0-9]+.[0-9]+.[0-9]+).*"
@@ -216,7 +186,7 @@ qemu_regex="qemu-${qarch} version ([0-9]+.[0-9]+.[0-9]+).*"
 cc_bin=
 cxx_bin=
 case "${target}" in
-    i*86-unknown-linux-gnu | x86_64-unknown-linux-gnu)
+    x86_64-unknown-linux-gnu)
         cc_bin="gcc"
         cxx_bin="g++"
         ;;
@@ -234,7 +204,11 @@ case "${target}" in
         cxx_bin="${!cxx_var}"
         ;;
 esac
-cc=$(extract_regex_version "${cc_bin}" "${cc_regex}" compiler)
+if [[ "${target}" == *-*-windows-gnu* ]]; then
+    cc=$(package_version "${cc_bin}")
+else
+    cc=$(extract_regex_version "${cc_bin}" "${cc_regex}" compiler)
+fi
 if command -v "${cxx_bin}" &>/dev/null; then
     # test we can compile a c++ program that requires the c++ stdlib
     cat <<EOT >> main.cc
@@ -263,8 +237,12 @@ case "${target}" in
         libc="${cc}"
         ;;
     *-*-*-musl*)
-        toolchain_prefix="${!cc_var//-gcc/}"
-        libdir="/usr/local/${toolchain_prefix}/lib"
+        if [ -n "${sysroot}" ]; then
+            libdir="${sysroot}/usr/lib"
+        else
+            toolchain_prefix="${!cc_var//-gcc/}"
+            libdir="/usr/local/${toolchain_prefix}/lib"
+        fi
         libc_regex=".*Version ([0-9]+.[0-9]+.[0-9]+).*"
         if [[ "${arch}" = i[3-7]86 ]] || [ "${arch}" == x86_64 ]; then
             libc_cmd="${libdir}/libc.so"
@@ -277,29 +255,8 @@ case "${target}" in
         fi
         libc=$(extract_regex_version "${libc_cmd}" "${libc_regex}" libc)
         ;;
-    arm-unknown-linux-gnueabihf)
-        # this is for crosstool-ng-based images with glibc
-        libdir="/x-tools/${target}/${target}/sysroot/lib/"
-        libc=$(max_glibc_version "${libdir}")
-        ;;
-    i*86-unknown-linux-gnu)
-        libdir="/lib/x86_64-linux-gnu/"
-        libc=$(max_glibc_version "${libdir}")
-        ;;
-    x86_64-unknown-linux-gnu)
-        libdir="/lib64/"
-        libc=$(max_glibc_version "${libdir}")
-        if [ "$libc" == "" ]; then
-            libdir="/lib/x86_64-linux-gnu/"
-            libc=$(max_glibc_version "${libdir}")
-        fi
-        ;;
-    riscv64gc-unknown-linux-gnu)
-        libc="$(dpkg-query --showformat='${Version}' --show libc6-riscv64-cross | cut -d- -f1)"
-        ;;
     *-*-linux-gnu*)
-        toolchain_prefix="${!cc_var//-gcc/}"
-        libdir="/usr/${toolchain_prefix}/lib"
+        libdir=$(dirname "$(readlink -f "$("${cc_bin}" -print-file-name=libc.so.6)")")
         libc=$(max_glibc_version "${libdir}")
         ;;
     *-*-windows-gnu)
@@ -349,20 +306,7 @@ case "${target}" in
         fi
         ;;
     *-*-netbsd)
-        # We can read the NetBSD version from the libc symbols.
-        # The output follows:
-        #  NetBSD                0x00000004      IDENT 902000000 (9.2.0)
-        libdir="/usr/local/${target}/lib"
-        version=$(readelf_all "${libdir}"/libc.so | grep NetBSD | head -n 1)
-        if [[ "${version}" =~ .+" ("([0-9]+)"."([0-9]+)"."([0-9]+)")" ]]; then
-            major_version="${BASH_REMATCH[1]}"
-            minor_version="${BASH_REMATCH[2]}"
-            patch_version="${BASH_REMATCH[3]}"
-            libc="${major_version}.${minor_version}.${patch_version}"
-        else
-            echo "Unable to get libc version for ${target}: invalid NetBSD release found." 1>&2
-            exit 1
-        fi
+        libc=$(readelf_libc_version "${sysroot}/lib/libc.so" "NetBSD[[:space:]]+0x[0-9a-f]+[[:space:]]+IDENT [0-9]+ \([0-9.]+\)")
         ;;
     *-*-dragonfly)
         # we write the Dragonfly version to /opt/dragonfly-version
@@ -377,14 +321,8 @@ case "${target}" in
             exit 1
         fi
         ;;
-    *-*-solaris)
-        prefix="${cc_bin//-gcc/}"
-        libdir="/usr/local/${prefix}/lib"
-        libc=$(read_solaris_libc "${libdir}"/libc.so)
-        ;;
-    *-*-illumos)
-        libdir="/usr/local/${target}/sysroot/lib"
-        libc=$(read_solaris_libc "${libdir}"/libc.so)
+    *-*-solaris | *-*-illumos)
+        libc=$(readelf_libc_version "${sysroot}/lib/libc.so" "ABS SUNW_[0-9.]+")
         ;;
     *-*-emscripten)
         # we want the emsdk version, which is the image version
