@@ -110,8 +110,16 @@ readelf_libc_version() {
 # output variables
 libc=
 cc=
+cc_family=
 cxx=
 qemu=
+wine=
+gfortran=
+os=
+binutils=
+cmake=
+libclang=
+android_api=
 
 # select toolchain information
 compiler_suffix="${target//-/_}"
@@ -161,7 +169,7 @@ esac
 # select qemu arch
 qarch="${arch}"
 case "${arch}" in
-    arm*)
+    arm* | thumb*)
         qarch="arm"
         ;;
     i*86)
@@ -204,6 +212,12 @@ case "${target}" in
         cxx_bin="${!cxx_var}"
         ;;
 esac
+cc_version=$("${cc_bin}" --version 2>&1 | head -n 1 || true)
+if [[ "${cc_version}" == *clang* ]]; then
+    cc_family=clang
+else
+    cc_family=gcc
+fi
 if [[ "${target}" == *-*-windows-gnu* ]]; then
     cc=$(package_version "${cc_bin}")
 else
@@ -234,7 +248,22 @@ fi
 
 case "${target}" in
     *-*-android*)
-        libc="${cc}"
+        android_api="${CROSS_ANDROID_SDK:-}"
+        case "${android_api}" in
+            21) libc=5.0 ;;
+            22) libc=5.1 ;;
+            23) libc=6.0 ;;
+            24) libc=7.0 ;;
+            25) libc=7.1 ;;
+            26) libc=8.0 ;;
+            27) libc=8.1 ;;
+            28) libc=9 ;;
+            29) libc=10 ;;
+            30) libc=11 ;;
+            31) libc=12 ;;
+            32) libc=12L ;;
+            33) libc=13 ;;
+        esac
         ;;
     *-*-*-musl*)
         if [ -n "${sysroot}" ]; then
@@ -260,7 +289,8 @@ case "${target}" in
         libc=$(max_glibc_version "${libdir}")
         ;;
     *-*-windows-gnu)
-        # no libc, intentionally omitted.
+        libc=$(grep -E "define __MINGW64_VERSION_(MAJOR|MINOR|BUGFIX) " "${sysroot}/include/_mingw_mac.h" \
+            | awk '{ print $3 }' | paste -sd . -)
         ;;
     *-*-freebsd)
         # we write the FreeBSD version to /opt/freebsd-version
@@ -355,7 +385,60 @@ if command -v "qemu-${qarch}" &>/dev/null; then
     qemu=$(extract_regex_version "qemu-${qarch}" "${qemu_regex}" qemu)
 fi
 
+if command -v wine &>/dev/null; then
+    wine=$(extract_regex_version wine "wine-([0-9]+\.[0-9]+(\.[0-9]+)?)" wine)
+fi
+
+fc_bin="${cc_bin/gcc/gfortran}"
+if [[ "${cc_bin}" == *gcc* ]] && command -v "${fc_bin}" &>/dev/null; then
+    # gcc 7+ uses `-dumpfullversion`, older ones fall back to `-dumpversion`
+    gfortran=$("${fc_bin}" -dumpfullversion -dumpversion)
+    if [[ "${gfortran}" != *.* ]]; then
+        gfortran=$(package_version "${fc_bin}")
+    fi
+fi
+
+# shellcheck source=/dev/null
+os=$(. /etc/os-release && echo "${ID} ${VERSION_ID}")
+
+ld_bin="${CROSS_TOOLCHAIN_PREFIX:-}ld"
+if [[ "${target}" != *-emscripten ]] && command -v "${ld_bin}" &>/dev/null; then
+    ld_version=$("${ld_bin}" --version | head -n 1)
+    if [[ "${ld_version}" == "GNU ld"* ]]; then
+        # the version is the last word of `ld --version`; snapshot builds append a
+        # date (eg 2.47.20260726), which is dropped
+        binutils="${ld_version##* }"
+        binutils="${binutils%%-*}"
+        last="${binutils##*.}"
+        if [ "${#last}" -eq 8 ]; then
+            binutils="${binutils%.*}"
+        fi
+    fi
+fi
+
+if command -v cmake &>/dev/null; then
+    cmake=$(cmake --version | head -n 1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+")
+fi
+
+if command -v dpkg-query &>/dev/null; then
+    # one line per matching package, eg:
+    #       install ok installed 1:18.1.3-1ubuntu1
+    libclang=$(dpkg-query --showformat='${Status} ${Version}\n' --show 'libclang-[0-9]*-dev' 2>/dev/null \
+        | grep "^install ok installed" | cut -d ' ' -f 4 | sort -V | tail -n 1 || true)
+    libclang=$(clean_package_version "${libclang}")
+elif command -v rpm &>/dev/null; then
+    libclang=$(rpm -q --queryformat '%{VERSION}' clang-devel 2>/dev/null || true)
+fi
+
 print_version libc "${libc}"
 print_version cc "${cc}"
+print_version cc-family "${cc_family}"
 print_version cxx "${cxx}"
 print_version qemu "${qemu}"
+print_version wine "${wine}"
+print_version gfortran "${gfortran}"
+print_version os "${os}"
+print_version binutils "${binutils}"
+print_version cmake "${cmake}"
+print_version libclang "${libclang}"
+print_version android-api "${android_api}"
