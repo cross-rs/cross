@@ -144,17 +144,17 @@ install_freebsd_package() {
     pushd "${td}"
 
     for name in "${@}"; do
-        path=$(jq -c '. | select ( .name == "'"${name}"'" ) | .repopath' "${FREEBSD_PACKAGESITE}")
+        # pick security/openssl over security/openssl30
+        path=$(jq -r -n --arg name "${name}" '[inputs | select(.name == $name)] | (map(select(.origin | endswith("/" + $name))) + .) | .[0].repopath // empty' "${FREEBSD_PACKAGESITE}")
         if [[ -z "${path}" ]]; then
             echo "Unable to find package ${name}" >&2
             exit 1
         fi
-        path=${path//'"'/}
         pkg=$(basename "${path}")
 
         mkdir "${td}"/package
         curl --retry 3 -sSfL "${pkg_source}/${path}" -O
-        tar -C "${td}/package" -xJf "${pkg}"
+        tar -C "${td}/package" -xf "${pkg}"
         cp -r "${td}/package/usr/local"/* "${destdir}"/
 
         rm "${td:?}/${pkg}"
