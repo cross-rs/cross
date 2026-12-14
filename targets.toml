@@ -409,13 +409,15 @@ run = true
 
 [[target]]
 target = "x86_64-pc-windows-gnu"
-os = "ubuntu-latest"
+# FIXME: back to ubuntu-latest once https://github.com/actions/runner-images/issues/14790 is fixed
+os = "ubuntu-24.04"
 std = true
 run = true
 
 [[target]]
 target = "i686-pc-windows-gnu"
-os = "ubuntu-latest"
+# FIXME: back to ubuntu-latest once https://github.com/actions/runner-images/issues/14790 is fixed
+os = "ubuntu-24.04"
 std = true
 run = true
 
