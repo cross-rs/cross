@@ -201,23 +201,8 @@ main() {
     # ubuntu no longer provides statically linked libmount
     if_ubuntu_ge 22.04 build_static_libmount
 
-    # if we have python3.6+, we can install qemu 7.0.0, which needs ninja-build
-    # ubuntu 16.04 only provides python3.5, so remove when we have a newer qemu.
-    is_ge_python36=$(python3 -c "import sys; print(int(sys.version_info >= (3, 6)))")
-    if [[ "${is_ge_python36}" == "1" ]]; then
-        if_ubuntu version=7.0.0
-        if_ubuntu install_packages ninja-build
-    fi
-
-    # if we have python3.8+, we can install qemu 8.2.2, which needs ninja-build,
-    # meson, python3-pip and libslirp-dev.
-    # ubuntu 16.04 only provides python3.5, so remove when we have a newer qemu.
-    is_ge_python38=$(python3 -c "import sys; print(int(sys.version_info >= (3, 8)))")
-    if [[ "${is_ge_python38}" == "1" ]]; then
-        if_ubuntu version=8.2.2
-        if_ubuntu install_packages ninja-build meson python3-pip libslirp-dev
-        if_ubuntu build_static_slirp
-    fi
+    if_ubuntu install_packages ninja-build meson python3-pip python3-tomli libslirp-dev
+    if_ubuntu build_static_slirp
 
     local td
     td="$(mktemp -d)"
@@ -229,6 +214,10 @@ main() {
 
     local targets="${arch}-linux-user"
     local virtfs=""
+    local passt=""
+    if grep -q -i ubuntu /etc/os-release; then
+        passt="--disable-passt"
+    fi
     case "${softmmu}" in
         softmmu)
             if [ "${arch}" = "ppc64le" ]; then
@@ -254,6 +243,7 @@ main() {
         --enable-linux-user \
         --static \
         ${virtfs} \
+        ${passt} \
         --target-list="${targets}"
     make "-j$(nproc)"
     make install

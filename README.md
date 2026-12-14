@@ -200,107 +200,101 @@ QEMU gets upset when you spawn multiple threads. This means that, if one of your
 unit tests spawns threads, then it's more likely to fail or, worst, never
 terminate.
 
-The versions below reflect the current Dockerfiles and toolchain configuration.
-Package-based entries use the versions supplied by Ubuntu 24.04 (Noble); those
-versions may change when the Ubuntu repositories are updated.
+The versions below are read from the published images.
 
-| Target                                           | libc/API   | GCC/Clang | GFortran | C++ | QEMU  | `test` |
-|--------------------------------------------------|-----------:|----------:|---------:|:---:|------:|:------:|
-| `aarch64-linux-android` [1]                      | 9.0 / 28   | 14.0.7    | N/A      | ✓   | 10.1.0 |   ✓    |
-| `aarch64-unknown-freebsd`                        | 1.6        | 13.3.0    | 13.3.0   | ✓   | N/A    |        |
-| `aarch64-unknown-linux-gnu`                      | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `aarch64-unknown-linux-gnu:centos` [7]           | 2.17       | 4.8.5     | 4.8.5    | ✓   | 4.2.1  |   ✓    |
-| `aarch64-unknown-linux-musl`                     | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `aarch64_be-unknown-linux-gnu`                   | 2.36       | 14.2.0    | 14.2.0   | ✓   | 10.1.0 |   ✓    |
-| `arm-linux-androideabi` [1]                      | 9.0 / 28   | 14.0.7    | N/A      | ✓   | 10.1.0 |   ✓    |
-| `arm-unknown-linux-gnueabi`                      | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `arm-unknown-linux-gnueabihf`                    | 2.17       | 8.3.0     | 8.3.0    | ✓   | 10.1.0 |   ✓    |
-| `arm-unknown-linux-musleabi`                     | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `arm-unknown-linux-musleabihf`                   | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `armv5te-unknown-linux-gnueabi`                  | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `armv5te-unknown-linux-musleabi`                 | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `armv7-linux-androideabi` [1]                    | 9.0 / 28   | 14.0.7    | N/A      | ✓   | 10.1.0 |   ✓    |
-| `armv7-unknown-linux-gnueabi`                    | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `armv7-unknown-linux-gnueabihf`                  | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `armv7-unknown-linux-musleabi`                   | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `armv7-unknown-linux-musleabihf`                 | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `i586-unknown-linux-gnu`                         | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `i586-unknown-linux-musl`                        | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `i686-linux-android` [1]                         | 9.0 / 28   | 14.0.7    | N/A      | ✓   | 10.1.0 |   ✓    |
-| `i686-pc-windows-gnu`                            | N/A        | 13.2.0    | 13.2.0   | ✓   | N/A    |   ✓    |
-| `i686-unknown-freebsd`                           | 1.6        | 13.3.0    | 13.3.0   | ✓   | N/A    |        |
-| `i686-unknown-linux-gnu`                         | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `i686-unknown-linux-musl`                        | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `loongarch64-unknown-linux-gnu`                  | 2.36       | 14.2.0    | 14.2.0   | ✓   | 10.1.0 |   ✓    |
-| `loongarch64-unknown-linux-musl`                 | 1.2.5      | 14.2.0    | 14.2.0   | ✓   | 10.1.0 |   ✓    |
-| `mips-unknown-linux-gnu`                         | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `mips-unknown-linux-musl`                        | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `mips64-unknown-linux-gnuabi64`                  | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `mips64-unknown-linux-muslabi64`                 | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `mips64el-unknown-linux-gnuabi64`                | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `mips64el-unknown-linux-muslabi64`               | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `mipsel-unknown-linux-gnu`                       | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `mipsel-unknown-linux-musl`                      | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | 10.1.0 |   ✓    |
-| `powerpc-unknown-linux-gnu`                      | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `powerpc64-unknown-linux-gnu`                    | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `powerpc64le-unknown-linux-gnu`                  | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `riscv64gc-unknown-linux-gnu`                    | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `riscv64gc-unknown-linux-musl`                   | 1.2.5      | 14.2.0    | 14.2.0   | ✓   | 10.1.0 |   ✓    |
-| `s390x-unknown-linux-gnu`                        | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `sparc64-unknown-linux-gnu`                      | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `sparcv9-sun-solaris`                            | 1.22.7     | 8.4.0     | 8.4.0    | ✓   | N/A    |        |
-| `thumbv6m-none-eabi` [4]                         | 4.4.0      | 13.2.1    | N/A      | ✓   | 10.1.0 |        |
-| `thumbv7em-none-eabi` [4]                        | 4.4.0      | 13.2.1    | N/A      | ✓   | 10.1.0 |        |
-| `thumbv7em-none-eabihf` [4]                      | 4.4.0      | 13.2.1    | N/A      | ✓   | 10.1.0 |        |
-| `thumbv7m-none-eabi` [4]                         | 4.4.0      | 13.2.1    | N/A      | ✓   | 10.1.0 |        |
-| `thumbv7neon-linux-androideabi` [1]              | 9.0 / 28   | 14.0.7    | N/A      | ✓   | 10.1.0 |   ✓    |
-| `thumbv7neon-unknown-linux-gnueabihf`            | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `thumbv8m.base-none-eabi` [4]                    | 4.4.0      | 13.2.1    | N/A      | ✓   | 10.1.0 |        |
-| `thumbv8m.main-none-eabi` [4]                    | 4.4.0      | 13.2.1    | N/A      | ✓   | 10.1.0 |        |
-| `thumbv8m.main-none-eabihf` [4]                  | 4.4.0      | 13.2.1    | N/A      | ✓   | 10.1.0 |        |
-| `wasm32-unknown-emscripten` [6]                  | 3.1.74     | 20.0.0git | N/A      | ✓   | N/A    |   ✓    |
-| `x86_64-linux-android` [1]                       | 9.0 / 28   | 14.0.7    | N/A      | ✓   | 10.1.0 |   ✓    |
-| `x86_64-pc-solaris`                              | 1.22.7     | 8.4.0     | 8.4.0    | ✓   | N/A    |        |
-| `x86_64-pc-windows-gnu`                          | N/A        | 13.2.0    | 13.2.0   | ✓   | N/A    |   ✓    |
-| `x86_64-unknown-dragonfly` [2] [3]               | 6.0.1      | 10.3.0    | 10.3.0   | ✓   | N/A    |        |
-| `x86_64-unknown-freebsd`                         | 1.6        | 13.3.0    | 13.3.0   | ✓   | N/A    |        |
-| `x86_64-unknown-illumos`                         | 1.20.4     | 8.4.0     | 8.4.0    | ✓   | N/A    |        |
-| `x86_64-unknown-linux-gnu`                       | 2.39       | 13.3.0    | 13.3.0   | ✓   | 10.1.0 |   ✓    |
-| `x86_64-unknown-linux-gnu:centos` [5]            | 2.17       | 4.8.5     | 4.8.5    | ✓   | 4.2.1  |   ✓    |
-| `x86_64-unknown-linux-musl`                      | 1.2.5      | 14.4.0    | 14.4.0   | ✓   | N/A    |   ✓    |
-| `x86_64-unknown-netbsd` [3]                      | 9.3        | 9.4.0     | 9.4.0    | ✓   | N/A    |        |
+<!-- to update, use `cargo xtask target-info` -->
+<!-- versions:start -->
+<table>
+<tr><th colspan="7" align="left">Linux (glibc)</th></tr>
+<tr><th>Target</th><th>glibc</th><th>GCC</th><th>C++</th><th>QEMU</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>aarch64-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>aarch64-unknown-linux-gnu:centos</code> [4]</td><td>2.17</td><td>4.8.5</td><td>✓</td><td>4.2.1</td><td>✓</td><td><details><summary>CentOS 7</summary><table><tr><td>binutils</td><td>2.27</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>3.4.2</td></tr></table></details></td></tr>
+<tr><td><code>aarch64_be-unknown-linux-gnu</code></td><td>2.36</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.47</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>arm-unknown-linux-gnueabi</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>arm-unknown-linux-gnueabihf</code></td><td>2.17</td><td>8.5.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>8.5.0</td></tr><tr><td>binutils</td><td>2.32</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>armv5te-unknown-linux-gnueabi</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>armv7-unknown-linux-gnueabi</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>armv7-unknown-linux-gnueabihf</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>i586-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>i686-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>loongarch64-unknown-linux-gnu</code></td><td>2.36</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.47</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>mips-unknown-linux-gnu</code></td><td>2.39</td><td>12.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>12.4.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>mips64-unknown-linux-gnuabi64</code></td><td>2.39</td><td>12.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>12.4.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>mips64el-unknown-linux-gnuabi64</code></td><td>2.35</td><td>10.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 22.04</summary><table><tr><td>GFortran</td><td>10.3.0</td></tr><tr><td>binutils</td><td>2.38</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>14.0.0</td></tr></table></details></td></tr>
+<tr><td><code>mipsel-unknown-linux-gnu</code></td><td>2.35</td><td>10.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 22.04</summary><table><tr><td>GFortran</td><td>10.3.0</td></tr><tr><td>binutils</td><td>2.38</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>14.0.0</td></tr></table></details></td></tr>
+<tr><td><code>powerpc-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>powerpc64-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>powerpc64le-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>riscv64gc-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>s390x-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>sparc64-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv7neon-unknown-linux-gnueabihf</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-unknown-linux-gnu</code></td><td>2.39</td><td>13.3.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-unknown-linux-gnu:centos</code> [4]</td><td>2.17</td><td>4.8.5</td><td>✓</td><td>4.2.1</td><td>✓</td><td><details><summary>CentOS 7</summary><table><tr><td>GFortran</td><td>4.8.5</td></tr><tr><td>binutils</td><td>2.27</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>3.4.2</td></tr></table></details></td></tr>
+<tr><th colspan="7" align="left">Linux (musl)</th></tr>
+<tr><th>Target</th><th>musl</th><th>GCC</th><th>C++</th><th>QEMU</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>aarch64-unknown-linux-musl</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>arm-unknown-linux-musleabi</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>arm-unknown-linux-musleabihf</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>armv5te-unknown-linux-musleabi</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>armv7-unknown-linux-musleabi</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>armv7-unknown-linux-musleabihf</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>i586-unknown-linux-musl</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>i686-unknown-linux-musl</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>loongarch64-unknown-linux-musl</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.47</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>riscv64gc-unknown-linux-musl</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.47</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-unknown-linux-musl</code></td><td>1.2.5</td><td>14.4.0</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>14.4.0</td></tr><tr><td>binutils</td><td>2.45</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><th colspan="7" align="left">Android (bionic)</th></tr>
+<tr><th>Target</th><th>API</th><th>Clang</th><th>C++</th><th>QEMU</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>aarch64-linux-android</code> [1]</td><td>28 (Android 9)</td><td>14.0.6</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>arm-linux-androideabi</code> [1]</td><td>28 (Android 9)</td><td>14.0.6</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>armv7-linux-androideabi</code> [1]</td><td>28 (Android 9)</td><td>14.0.6</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>i686-linux-android</code> [1]</td><td>28 (Android 9)</td><td>14.0.6</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv7neon-linux-androideabi</code> [1]</td><td>28 (Android 9)</td><td>14.0.6</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-linux-android</code> [1]</td><td>28 (Android 9)</td><td>14.0.6</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><th colspan="7" align="left">Windows</th></tr>
+<tr><th>Target</th><th>MinGW-w64</th><th>GCC</th><th>C++</th><th>Wine</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>i686-pc-windows-gnu</code></td><td>11.0.1</td><td>13.2.0</td><td>✓</td><td>10.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.2.0</td></tr><tr><td>binutils</td><td>2.41.90</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-pc-windows-gnu</code></td><td>11.0.1</td><td>13.2.0</td><td>✓</td><td>10.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.2.0</td></tr><tr><td>binutils</td><td>2.41.90</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><th colspan="7" align="left">BSD</th></tr>
+<tr><th>Target</th><th>libc</th><th>GCC</th><th>C++</th><th>Runner</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>aarch64-unknown-freebsd</code></td><td>1.6</td><td>13.3.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 20.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.40</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>10.0.0</td></tr></table></details></td></tr>
+<tr><td><code>i686-unknown-freebsd</code></td><td>1.6</td><td>13.3.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 20.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.40</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>10.0.0</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-unknown-dragonfly</code> [2] [3]</td><td>6.0.1</td><td>10.3.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>10.3.0</td></tr><tr><td>binutils</td><td>2.32</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-unknown-freebsd</code></td><td>1.6</td><td>13.3.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 20.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.40</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>10.0.0</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-unknown-netbsd</code> [3]</td><td>9.5.0</td><td>9.4.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>9.4.0</td></tr><tr><td>binutils</td><td>2.36.1</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><th colspan="7" align="left">Solaris and illumos</th></tr>
+<tr><th>Target</th><th>libc</th><th>GCC</th><th>C++</th><th>Runner</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>sparcv9-sun-solaris</code></td><td>1.23</td><td>8.4.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>8.4.0</td></tr><tr><td>binutils</td><td>2.38</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-pc-solaris</code></td><td>1.23</td><td>8.4.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>8.4.0</td></tr><tr><td>binutils</td><td>2.38</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-unknown-illumos</code></td><td>1.23</td><td>8.4.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>8.4.0</td></tr><tr><td>binutils</td><td>2.38</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><th colspan="7" align="left">Bare metal</th></tr>
+<tr><th>Target</th><th>newlib</th><th>GCC</th><th>C++</th><th>QEMU</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>thumbv6m-none-eabi</code></td><td>4.4.0</td><td>13.2.1</td><td></td><td>10.1.0</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv7em-none-eabi</code></td><td>4.4.0</td><td>13.2.1</td><td></td><td>10.1.0</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv7em-none-eabihf</code></td><td>4.4.0</td><td>13.2.1</td><td></td><td>10.1.0</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv7m-none-eabi</code></td><td>4.4.0</td><td>13.2.1</td><td></td><td>10.1.0</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv8m.base-none-eabi</code></td><td>4.4.0</td><td>13.2.1</td><td></td><td>10.1.0</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv8m.main-none-eabi</code></td><td>4.4.0</td><td>13.2.1</td><td></td><td>10.1.0</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>thumbv8m.main-none-eabihf</code></td><td>4.4.0</td><td>13.2.1</td><td></td><td>10.1.0</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>binutils</td><td>2.42</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><th colspan="7" align="left">WebAssembly</th></tr>
+<tr><th>Target</th><th>emscripten</th><th>Clang</th><th>C++</th><th>Runner</th><th><code>test</code></th><th width="200">Other tools</th></tr>
+<tr><td><code>wasm32-unknown-emscripten</code></td><td>3.1.74</td><td>20.0.0</td><td>✓</td><td>N/A</td><td>✓</td><td><details><summary>Ubuntu 22.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>14.0.0</td></tr></table></details></td></tr>
+</table>
+<!-- versions:end -->
 
-[1] libc = bionic; the libc/API column shows the default Android system release
-    and API level, and the GCC/Clang column shows the NDK Clang version.
-    GFortran is not included in the Android NDK. Only works with native tests,
-    that is, tests that do not depend on the Android Runtime. For i686 some
-    tests may fail with the
-    error `assertion failed: signal(libc::SIGPIPE, libc::SIG_IGN) !=
-    libc::SIG_ERR`, see [issue
-    #140](https://github.com/cross-rs/cross/issues/140) for more information.
+[1] Only works with native tests, that is, tests that do not depend on the
+    Android Runtime. For i686 some tests may fail with
+    `assertion failed: signal(libc::SIGPIPE, libc::SIG_IGN) != libc::SIG_ERR`,
+    see [issue #140](https://github.com/cross-rs/cross/issues/140).
 
 [2] No `std` component available.
 
-[3] For some \*BSD and Solaris targets, the libc column indicates the OS
-    release version from which libc was extracted.
+[3] The libc column shows the OS release the libc was taken from.
 
-[4] libc = newlib
-
-[5] Must change
-    `image = "ghcr.io/cross-rs/x86_64-unknown-linux-gnu:main-centos"` in
-    `Cross.toml` for `[target.x86_64-unknown-linux-gnu]` to use the
-    CentOS7-compatible target.
-
-[6] libc = emscripten and the GCC/Clang column shows the bundled Clang version.
-    GFortran is not included.
-
-[7] Must change
-    `image = "ghcr.io/cross-rs/aarch64-unknown-linux-gnu:main-centos"` in
-    `Cross.toml` for `[target.aarch64-unknown-linux-gnu]` to use the
-    CentOS7-compatible target.
-
-<!--[7] libc = emscripten and GCC = clang. The Docker images for these targets are currently not built automatically
-due to a [compiler bug](https://github.com/rust-lang/rust/issues/98216), you will have to build them yourself for now.-->
+[4] Use the CentOS 7 image by setting
+    `image = "ghcr.io/cross-rs/<target>:main-centos"` under `[target.<target>]`
+    in `Cross.toml`.
 
 Additional Dockerfiles for other targets can be found in
 [cross-toolchains](https://github.com/cross-rs/cross-toolchains). These include

@@ -8,6 +8,7 @@ pub mod crosstool;
 pub mod hooks;
 pub mod install_git_hooks;
 pub mod integration_test;
+pub mod readme;
 pub mod target_info;
 pub mod target_test;
 pub mod test_util;

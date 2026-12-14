@@ -149,10 +149,11 @@ pub fn format_repo(registry: &str, repository: &str) -> String {
 pub fn pull_image(
     engine: &docker::Engine,
     image: &str,
+    platform: &str,
     msg_info: &mut MessageInfo,
 ) -> cross::Result<()> {
     let mut command = engine.subcommand("pull");
-    command.arg(image);
+    command.args(["--platform", platform, image]);
     let out = command.run_and_get_output(msg_info)?;
     command.status_result(msg_info, out.status, Some(&out))?;
     Ok(())
