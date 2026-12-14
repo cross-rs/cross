@@ -24,7 +24,7 @@ jobs:
     name: Ensure wiki is valid
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust
       - run: git clone ${wikirepo}
         shell: bash
@@ -34,5 +34,5 @@ jobs:
   cargo-deny:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
-    - uses: EmbarkStudios/cargo-deny-action@v1
+    - uses: actions/checkout@v7
+    - uses: EmbarkStudios/cargo-deny-action@v2
