@@ -201,7 +201,7 @@ main() {
     # ubuntu no longer provides statically linked libmount
     if_ubuntu_ge 22.04 build_static_libmount
 
-    if_ubuntu install_packages ninja-build meson python3-pip libslirp-dev
+    if_ubuntu install_packages ninja-build meson python3-pip python3-tomli libslirp-dev
     if_ubuntu build_static_slirp
 
     local td
