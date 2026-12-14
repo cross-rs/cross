@@ -316,7 +316,36 @@ pub fn build_docker_image(
             false => Path::new("."),
         };
 
-        if !dry_run && (force || !push || gha) {
+        // don't publish a new version if the image in the registry is the same
+        let unchanged = !dry_run
+            && push
+            && (force || gha)
+            && match image_unchanged(engine, &tags, &docker_platform, msg_info) {
+                Ok(unchanged) => unchanged,
+                Err(e) => {
+                    let message =
+                        format!("comparison with image in registry failed due to `{e:#}`");
+                    if gha {
+                        gha_print(&format!(
+                            "::warning title={}::{}",
+                            gha_escape(
+                                &format!("{}: could not check if the image changed", target.alt()),
+                                true
+                            ),
+                            gha_escape(&message, false)
+                        ));
+                    }
+                    msg_info.warn(&message)?;
+                    false
+                }
+            };
+        if unchanged {
+            msg_info.note(format_args!(
+                "{} matches the pushed image, skipping push",
+                tags[0]
+            ))?;
+            results.push(Ok(target.clone()));
+        } else if !dry_run && (force || !push || gha) {
             let mut build_error = None;
             let inventory = if has_buildkit && takes_inventory(target) {
                 take_inventory(
@@ -407,6 +436,85 @@ pub fn build_docker_image(
         ));
     }
     Ok(())
+}
+
+// labels that change on every CI run, set by prepare-meta and docker/metadata-action
+const VOLATILE_LABELS: &[&str] = &[
+    "org.opencontainers.image.created",
+    "org.opencontainers.image.revision",
+];
+
+/// Compares the locally loaded image with each tag in the registry
+fn image_unchanged(
+    engine: &docker::Engine,
+    tags: &[String],
+    platform: &str,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<bool> {
+    // Read the image we built.
+    let mut inspect = engine.subcommand("image");
+    inspect.args(["inspect", "--format", "{{json .}}", &tags[0]]);
+    let local = inspect_json(inspect, msg_info)
+        .wrap_err_with(|| format!("could not inspect local image `{}`", tags[0]))?;
+    let local = image_summary(&local["RootFS"]["Layers"], &local["Config"])
+        .ok_or_else(|| eyre::eyre!("unexpected `docker image inspect` output for `{}`", tags[0]))?;
+    // compare with the remote image for each tag
+    // if all tags match the local image, the image is considered unchanged
+    // this matters mostly when a new tag is considered.
+    for tag in tags {
+        let mut inspect = engine.subcommand("buildx");
+        inspect.args(["imagetools", "inspect", "--format", "{{json .Image}}", tag]);
+        let remote = inspect_json(inspect, msg_info)
+            .wrap_err_with(|| format!("could not inspect `{tag}` in the registry"))?;
+        // multi-platform images give a map keyed by platform
+        let remote = match remote.get("rootfs") {
+            Some(_) => remote,
+            None => remote[platform].clone(),
+        };
+        let remote =
+            image_summary(&remote["rootfs"]["diff_ids"], &remote["config"]).ok_or_else(|| {
+                eyre::eyre!("unexpected `imagetools inspect` output for `{tag}` ({platform})")
+            })?;
+        if remote != local {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn inspect_json(
+    mut command: std::process::Command,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<serde_json::Value> {
+    let output = command.run_and_get_output(msg_info)?;
+    if !output.status.success() {
+        eyre::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn image_summary(
+    layers: &serde_json::Value,
+    config: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let layers = layers.as_array().filter(|l| !l.is_empty())?;
+    let mut config = config.as_object()?.clone();
+    if let Some(Value::Object(labels)) = config.get_mut("Labels") {
+        for label in VOLATILE_LABELS {
+            labels.remove(*label);
+        }
+    }
+    // docker inspect and the OCI config differ in which empty fields they include
+    config.retain(|_, v| match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        Value::Number(_) => true,
+    });
+    Some(serde_json::json!({ "layers": layers, "config": config }))
 }
 
 fn takes_inventory(target: &ImageTarget) -> bool {
