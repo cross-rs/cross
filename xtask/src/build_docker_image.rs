@@ -317,11 +317,29 @@ pub fn build_docker_image(
         };
 
         // don't publish a new version if the image in the registry is the same
-        if !dry_run
+        let unchanged = !dry_run
             && push
             && (force || gha)
-            && image_unchanged(engine, &tags, &docker_platform, msg_info)
-        {
+            && match image_unchanged(engine, &tags, &docker_platform, msg_info) {
+                Ok(unchanged) => unchanged,
+                Err(e) => {
+                    let message =
+                        format!("comparison with image in registry failed due to `{e:#}`");
+                    if gha {
+                        gha_print(&format!(
+                            "::warning title={}::{}",
+                            gha_escape(
+                                &format!("{}: could not check if the image changed", target.alt()),
+                                true
+                            ),
+                            gha_escape(&message, false)
+                        ));
+                    }
+                    msg_info.warn(&message)?;
+                    false
+                }
+            };
+        if unchanged {
             msg_info.note(format_args!(
                 "{} matches the pushed image, skipping push",
                 tags[0]
@@ -432,36 +450,47 @@ fn image_unchanged(
     tags: &[String],
     platform: &str,
     msg_info: &mut MessageInfo,
-) -> bool {
+) -> cross::Result<bool> {
     // Read the image we built.
-    let Some(local) = engine
-        .subcommand("image")
-        .args(["inspect", "--format", "{{json .}}", &tags[0]])
-        .run_and_get_stdout(msg_info)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| image_summary(&v["RootFS"]["Layers"], &v["Config"]))
-    else {
-        return false;
-    };
+    let mut inspect = engine.subcommand("image");
+    inspect.args(["inspect", "--format", "{{json .}}", &tags[0]]);
+    let local = inspect_json(inspect, msg_info)
+        .wrap_err_with(|| format!("could not inspect local image `{}`", tags[0]))?;
+    let local = image_summary(&local["RootFS"]["Layers"], &local["Config"])
+        .ok_or_else(|| eyre::eyre!("unexpected `docker image inspect` output for `{}`", tags[0]))?;
     // compare with the remote image for each tag
     // if all tags match the local image, the image is considered unchanged
     // this matters mostly when a new tag is considered.
-    tags.iter().all(|tag| {
-        engine
-            .subcommand("buildx")
-            .args(["imagetools", "inspect", "--format", "{{json .Image}}", tag])
-            .run_and_get_stdout(msg_info)
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            // multi-platform images give a map keyed by platform
-            .map(|v| match v.get("rootfs") {
-                Some(_) => v,
-                None => v[platform].clone(),
-            })
-            .and_then(|v| image_summary(&v["rootfs"]["diff_ids"], &v["config"]))
-            .is_some_and(|remote| remote == local)
-    })
+    for tag in tags {
+        let mut inspect = engine.subcommand("buildx");
+        inspect.args(["imagetools", "inspect", "--format", "{{json .Image}}", tag]);
+        let remote = inspect_json(inspect, msg_info)
+            .wrap_err_with(|| format!("could not inspect `{tag}` in the registry"))?;
+        // multi-platform images give a map keyed by platform
+        let remote = match remote.get("rootfs") {
+            Some(_) => remote,
+            None => remote[platform].clone(),
+        };
+        let remote =
+            image_summary(&remote["rootfs"]["diff_ids"], &remote["config"]).ok_or_else(|| {
+                eyre::eyre!("unexpected `imagetools inspect` output for `{tag}` ({platform})")
+            })?;
+        if remote != local {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn inspect_json(
+    mut command: std::process::Command,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<serde_json::Value> {
+    let output = command.run_and_get_output(msg_info)?;
+    if !output.status.success() {
+        eyre::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 fn image_summary(
