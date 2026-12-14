@@ -316,7 +316,18 @@ pub fn build_docker_image(
             false => Path::new("."),
         };
 
-        if !dry_run && (force || !push || gha) {
+        // don't publish a new version if the image in the registry is the same
+        if !dry_run
+            && push
+            && (force || gha)
+            && image_unchanged(engine, &tags, &docker_platform, msg_info)
+        {
+            msg_info.note(format_args!(
+                "{} matches the pushed image, skipping push",
+                tags[0]
+            ))?;
+            results.push(Ok(target.clone()));
+        } else if !dry_run && (force || !push || gha) {
             let mut build_error = None;
             let inventory = if has_buildkit && takes_inventory(target) {
                 take_inventory(
@@ -407,6 +418,74 @@ pub fn build_docker_image(
         ));
     }
     Ok(())
+}
+
+// labels that change on every CI run, set by prepare-meta and docker/metadata-action
+const VOLATILE_LABELS: &[&str] = &[
+    "org.opencontainers.image.created",
+    "org.opencontainers.image.revision",
+];
+
+/// Compares the locally loaded image with each tag in the registry
+fn image_unchanged(
+    engine: &docker::Engine,
+    tags: &[String],
+    platform: &str,
+    msg_info: &mut MessageInfo,
+) -> bool {
+    // Read the image we built.
+    let Some(local) = engine
+        .subcommand("image")
+        .args(["inspect", "--format", "{{json .}}", &tags[0]])
+        .run_and_get_stdout(msg_info)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| image_summary(&v["RootFS"]["Layers"], &v["Config"]))
+    else {
+        return false;
+    };
+    // compare with the remote image for each tag
+    // if all tags match the local image, the image is considered unchanged
+    // this matters mostly when a new tag is considered.
+    tags.iter().all(|tag| {
+        engine
+            .subcommand("buildx")
+            .args(["imagetools", "inspect", "--format", "{{json .Image}}", tag])
+            .run_and_get_stdout(msg_info)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            // multi-platform images give a map keyed by platform
+            .map(|v| match v.get("rootfs") {
+                Some(_) => v,
+                None => v[platform].clone(),
+            })
+            .and_then(|v| image_summary(&v["rootfs"]["diff_ids"], &v["config"]))
+            .is_some_and(|remote| remote == local)
+    })
+}
+
+fn image_summary(
+    layers: &serde_json::Value,
+    config: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let layers = layers.as_array().filter(|l| !l.is_empty())?;
+    let mut config = config.as_object()?.clone();
+    if let Some(Value::Object(labels)) = config.get_mut("Labels") {
+        for label in VOLATILE_LABELS {
+            labels.remove(*label);
+        }
+    }
+    // docker inspect and the OCI config differ in which empty fields they include
+    config.retain(|_, v| match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        Value::Number(_) => true,
+    });
+    Some(serde_json::json!({ "layers": layers, "config": config }))
 }
 
 fn takes_inventory(target: &ImageTarget) -> bool {
