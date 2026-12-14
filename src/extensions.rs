@@ -360,6 +360,8 @@ mod tests {
         command.args(["build", "--manifest-path", "does/not/exist/Cargo.toml"]);
         // CI sets `CARGO_TERM_COLOR=always`
         command.env("CARGO_TERM_COLOR", "never");
+        // XXX: this shows up as a failure annotation in CI, so hide it
+        command.stderr(std::process::Stdio::null());
         command
     }
 

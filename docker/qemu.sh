@@ -175,9 +175,13 @@ main() {
     ### See this thread in case there are other issues regarding Savannah from gnu
     ### https://lists.nongnu.org/archive/html/savannah-hackers-public/2025-04/msg00003.html
     ### This link should be a good reference for the config.git repository: https://cgit.git.savannah.gnu.org/cgit/config.git/
-
-    if_centos 'curl --retry 3 -sSfL "https://gitweb.git.savannah.gnu.org/gitweb/?p=config.git;a=blob_plain;f=config.guess;hb=HEAD" -o /usr/share/automake*/config.guess'
-    if_centos 'curl --retry 3 -sSfL "https://gitweb.git.savannah.gnu.org/gitweb/?p=config.git;a=blob_plain;f=config.sub;hb=HEAD" -o /usr/share/automake*/config.sub'
+    ### centos-qemu-config.guess and centos-qemu-config.sub are copies of config.guess and config.sub from that repository.
+    ### We ship them because downloading them during the image build fails too often (Savannah is rate-limited and often down).
+    ### To update them, from the repository root:
+    ###   curl --retry 10 --retry-all-errors -sSfL https://cgit.git.savannah.gnu.org/cgit/config.git/plain/config.guess -o docker/centos-qemu-config.guess
+    ###   curl --retry 10 --retry-all-errors -sSfL https://cgit.git.savannah.gnu.org/cgit/config.git/plain/config.sub -o docker/centos-qemu-config.sub
+    if_centos 'cp /centos-qemu-config.guess /usr/share/automake*/config.guess'
+    if_centos 'cp /centos-qemu-config.sub /usr/share/automake*/config.sub'
 
     # these are not packaged as static libraries in centos; build them manually
     if_centos build_static_libffi

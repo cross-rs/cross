@@ -51,7 +51,7 @@ jobs:
     needs: check-command
     if: needs.check-command.outputs.try == 'true' && needs.check-command.outputs.member == 'true'
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Acknowledge command
         id: acknowledge
         run: |
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # NOTE: PR can't change try.jq since we checkout in issue_comment context
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Minimize existing comments
         run: |
           COMMENTS=$(gh pr view ${{ github.event.issue.number }} --json comments --jq '.comments[] | select((.body | contains("<!--try-conclusion-comment-->") or contains("<!--try-ack-comment-->")) and (.author.login == "github-actions") and (.isMinimized | not)) | .id')
