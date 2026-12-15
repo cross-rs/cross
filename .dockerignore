@@ -1,0 +1,2 @@
+# Keep local Rust build artifacts out of the Docker build context.
+target/
