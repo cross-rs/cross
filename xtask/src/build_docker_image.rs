@@ -1,16 +1,20 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
 use crate::ImageTarget;
+use crate::test_util::{gha_escape, strip_ansi};
 use crate::util::{
-    DEFAULT_PLATFORMS, cargo_metadata, get_matrix, gha_error, gha_output, gha_print,
+    DEFAULT_PLATFORMS, cargo_metadata, get_cargo_workspace, get_matrix, gha_error, gha_output,
+    gha_print,
 };
-use clap::Args;
+use clap::Parser;
 use cross::docker::{self, BuildCommandExt, BuildResultExt, ImagePlatform, Progress};
 use cross::shell::MessageInfo;
-use cross::{CommandExt, ToUtf8};
+use cross::{CommandExt, Stream, ToUtf8};
+use eyre::Context;
 
-#[derive(Args, Debug)]
+#[derive(Parser, Debug)]
 pub struct BuildDockerImage {
     #[clap(long, hide = true, env = "GITHUB_REF_TYPE")]
     pub ref_type: Option<String>,
@@ -194,12 +198,14 @@ pub fn build_docker_image(
 
         let docker_platform = platform.docker_platform();
         let mut dockerfile = dockerfile.clone();
-        docker_build.args(["--platform", &docker_platform]);
         let uppercase_triple = target.name.to_ascii_uppercase().replace('-', "_");
-        docker_build.args([
+        let triple_arg = format!("CROSS_TARGET_TRIPLE={}", uppercase_triple);
+        let mut docker_args = vec![
+            "--platform",
+            docker_platform.as_str(),
             "--build-arg",
-            &format!("CROSS_TARGET_TRIPLE={}", uppercase_triple),
-        ]);
+            &triple_arg,
+        ];
         // add our platform, and determine if we need to use a native docker image
         if has_native_image(docker_platform.as_str(), target, msg_info)? {
             let dockerfile_name = match target.sub.as_deref() {
@@ -251,16 +257,14 @@ pub fn build_docker_image(
         }
 
         if engine.kind.supports_pull_flag() {
-            docker_build.arg("--pull");
+            docker_args.push("--pull");
         }
         let base_name = format!("{repository}/{}", target.name);
+        let cache_from_ref = cache_from.replace("{base_name}", &base_name);
         if no_cache {
-            docker_build.arg("--no-cache");
+            docker_args.push("--no-cache");
         } else if engine.kind.supports_cache_from_type() {
-            docker_build.args([
-                "--cache-from",
-                &cache_from.replace("{base_name}", &base_name),
-            ]);
+            docker_args.extend(["--cache-from", &cache_from_ref]);
         } else {
             // we can't use `image_name` since podman doesn't support tags
             // with `--cache-from`. podman only supports an image format
@@ -269,7 +273,7 @@ pub fn build_docker_image(
             // can't use caches from registry. this is only an issue if
             // building with podman without a local cache, which never
             // happens in practice.
-            docker_build.args(["--cache-from", &base_name]);
+            docker_args.extend(["--cache-from", &base_name]);
         }
 
         if push {
@@ -297,27 +301,103 @@ pub fn build_docker_image(
         docker_build.progress(progress)?;
         docker_build.verbose(msg_info.verbosity);
         for arg in &build_arg {
-            docker_build.args(["--build-arg", arg]);
+            docker_args.extend(["--build-arg", arg]);
         }
 
-        if let Some(opts) = &build_opts {
-            docker_build.args(docker::Engine::parse_opts(opts)?);
-        }
+        let opts = match &build_opts {
+            Some(opts) => docker::Engine::parse_opts(opts)?,
+            None => vec![],
+        };
+        docker_args.extend(opts.iter().map(String::as_str));
+        docker_build.args(&docker_args);
 
-        docker_build.arg(match target.needs_workspace_root_context() {
+        let context = match target.needs_workspace_root_context() {
             true => root.as_path(),
             false => Path::new("."),
-        });
+        };
 
-        if !dry_run && (force || !push || gha) {
-            let result = docker_build
-                .run(msg_info, false)
-                .engine_warning(engine)
-                .buildkit_warning();
-            if gha && targets.len() > 1 {
+        // don't publish a new version if the image in the registry is the same
+        let unchanged = !dry_run
+            && push
+            && (force || gha)
+            && match image_unchanged(engine, &tags, &docker_platform, msg_info) {
+                Ok(unchanged) => unchanged,
+                Err(e) => {
+                    let message =
+                        format!("comparison with image in registry failed due to `{e:#}`");
+                    if gha {
+                        gha_print(&format!(
+                            "::warning title={}::{}",
+                            gha_escape(
+                                &format!("{}: could not check if the image changed", target.alt()),
+                                true
+                            ),
+                            gha_escape(&message, false)
+                        ));
+                    }
+                    msg_info.warn(&message)?;
+                    false
+                }
+            };
+        if unchanged {
+            msg_info.note(format_args!(
+                "{} matches the pushed image, skipping push",
+                tags[0]
+            ))?;
+            results.push(Ok(target.clone()));
+        } else if !dry_run && (force || !push || gha) {
+            let mut build_error = None;
+            let inventory = if has_buildkit && takes_inventory(target) {
+                take_inventory(
+                    engine,
+                    target,
+                    platform,
+                    &dockerfile,
+                    &docker_root,
+                    &docker_args,
+                    progress,
+                    gha.then_some(&mut build_error),
+                    msg_info,
+                )
+                .wrap_err_with(|| format!("failed to take inventory of `{target}`"))
+            } else {
+                Ok(BTreeMap::new())
+            };
+            let result = match inventory {
+                Ok(versions) => {
+                    for (tool, version) in versions {
+                        docker_build.args([
+                            "--label",
+                            &format!("{}.version.{tool}={version}", cross::CROSS_LABEL_DOMAIN),
+                        ]);
+                    }
+                    docker_build.arg(context);
+                    if gha {
+                        docker_build
+                            .run_and_get_output_streamed(msg_info, Stream::Stderr, |_| true)
+                            .and_then(|(status, stderr)| {
+                                build_error = buildkit_error(&stderr);
+                                Ok(docker_build.status_result(msg_info, status, None)?)
+                            })
+                    } else {
+                        docker_build.run(msg_info, false)
+                    }
+                    .engine_warning(engine)
+                    .buildkit_warning()
+                }
+                Err(e) => Err(e),
+            };
+            if gha {
                 if let Err(e) = &result {
-                    // TODO: Determine what instruction errored, and place warning on that line with appropriate warning
-                    gha_error(&format!("file=docker/{dockerfile},title=Build failed::{e}"));
+                    let message = match build_error {
+                        Some(build_error) => format!("build failed\n{build_error}"),
+                        None => format!("{e}"),
+                    };
+                    gha_error(&format!(
+                        "file=docker/{dockerfile},title={}::{}",
+                        gha_escape(&target.alt(), true),
+                        gha_escape(&message, false)
+                    ));
                 }
             }
             results.push(
@@ -329,6 +409,7 @@ pub fn build_docker_image(
                 break;
             }
         } else {
+            docker_build.arg(context);
             docker_build.print(msg_info)?;
             if !dry_run {
                 msg_info.fatal("refusing to push, use --force to override", 1);
@@ -355,6 +436,217 @@ pub fn build_docker_image(
         ));
     }
     Ok(())
+}
+
+// labels that change on every CI run, set by prepare-meta and docker/metadata-action
+const VOLATILE_LABELS: &[&str] = &[
+    "org.opencontainers.image.created",
+    "org.opencontainers.image.revision",
+];
+
+/// Compares the locally loaded image with each tag in the registry
+fn image_unchanged(
+    engine: &docker::Engine,
+    tags: &[String],
+    platform: &str,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<bool> {
+    // Read the image we built.
+    let mut inspect = engine.subcommand("image");
+    inspect.args(["inspect", "--format", "{{json .}}", &tags[0]]);
+    let local = inspect_json(inspect, msg_info)
+        .wrap_err_with(|| format!("could not inspect local image `{}`", tags[0]))?;
+    let local = image_summary(&local["RootFS"]["Layers"], &local["Config"])
+        .ok_or_else(|| eyre::eyre!("unexpected `docker image inspect` output for `{}`", tags[0]))?;
+    // compare with the remote image for each tag
+    // if all tags match the local image, the image is considered unchanged
+    // this matters mostly when a new tag is considered.
+    for tag in tags {
+        let mut inspect = engine.subcommand("buildx");
+        inspect.args(["imagetools", "inspect", "--format", "{{json .Image}}", tag]);
+        let remote = inspect_json(inspect, msg_info)
+            .wrap_err_with(|| format!("could not inspect `{tag}` in the registry"))?;
+        // multi-platform images give a map keyed by platform
+        let remote = match remote.get("rootfs") {
+            Some(_) => remote,
+            None => remote[platform].clone(),
+        };
+        let remote =
+            image_summary(&remote["rootfs"]["diff_ids"], &remote["config"]).ok_or_else(|| {
+                eyre::eyre!("unexpected `imagetools inspect` output for `{tag}` ({platform})")
+            })?;
+        if remote != local {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn inspect_json(
+    mut command: std::process::Command,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<serde_json::Value> {
+    let output = command.run_and_get_output(msg_info)?;
+    if !output.status.success() {
+        eyre::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn image_summary(
+    layers: &serde_json::Value,
+    config: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let layers = layers.as_array().filter(|l| !l.is_empty())?;
+    let mut config = config.as_object()?.clone();
+    if let Some(Value::Object(labels)) = config.get_mut("Labels") {
+        for label in VOLATILE_LABELS {
+            labels.remove(*label);
+        }
+    }
+    // docker inspect and the OCI config differ in which empty fields they include
+    config.retain(|_, v| match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        Value::Number(_) => true,
+    });
+    Some(serde_json::json!({ "layers": layers, "config": config }))
+}
+
+fn takes_inventory(target: &ImageTarget) -> bool {
+    get_matrix()
+        .iter()
+        .any(|t| t.to_image_target() == *target && t.builds_image() && !t.special)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn take_inventory(
+    engine: &docker::Engine,
+    target: &ImageTarget,
+    platform: &ImagePlatform,
+    dockerfile: &str,
+    docker_root: &Path,
+    docker_args: &[&str],
+    progress: Option<Progress>,
+    build_error: Option<&mut Option<String>>,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<BTreeMap<String, String>> {
+    let dir = get_cargo_workspace()
+        .join("target/cross-inventory")
+        .join(format!("{target}-{}", platform.target));
+    let out = dir.join("out");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+
+    let mut lines: Vec<String> = cross::file::read(dockerfile)?
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect();
+    let last_from = lines
+        .iter()
+        .rposition(|l| l.trim_start().to_ascii_uppercase().starts_with("FROM "))
+        .ok_or_else(|| eyre::eyre!("no `FROM` in {dockerfile}"))?;
+    let words: Vec<&str> = lines[last_from].split_whitespace().collect();
+    let stage = match words.as_slice() {
+        [.., r#as, name] if r#as.eq_ignore_ascii_case("as") => (*name).to_owned(),
+        _ => {
+            lines[last_from].push_str(" AS cross-final");
+            "cross-final".to_owned()
+        }
+    };
+    let mut contents = lines.join("\n");
+    write!(
+        contents,
+        "\n\nFROM {stage} AS cross-inventory-probe\n\
+         RUN --mount=type=bind,from=cross-inventory-script,source=target_info.sh,target=/cross-inventory.sh \\\n    \
+         TARGET={} bash /cross-inventory.sh > /cross-inventory\n\
+         FROM scratch AS cross-inventory\n\
+         COPY --from=cross-inventory-probe /cross-inventory /\n",
+        target.name
+    )?;
+    let probe_dockerfile = dir.join("Dockerfile");
+    std::fs::write(&probe_dockerfile, contents)?;
+
+    let mut probe = engine.command();
+    probe.invoke_build_command();
+    probe.current_dir(docker_root);
+    probe.args(docker_args);
+    probe.args([
+        "--build-context",
+        &format!(
+            "cross-inventory-script={}",
+            get_cargo_workspace().join("xtask/src").to_utf8()?
+        ),
+        "--file",
+        probe_dockerfile.to_utf8()?,
+        "--target",
+        "cross-inventory",
+        "--output",
+        &format!("type=local,dest={}", out.to_utf8()?),
+    ]);
+    probe.progress(progress)?;
+    probe.verbose(msg_info.verbosity);
+    probe.arg(".");
+    match build_error {
+        Some(build_error) => {
+            let (status, stderr) =
+                probe.run_and_get_output_streamed(msg_info, Stream::Stderr, |_| true)?;
+            *build_error = buildkit_error(&stderr);
+            probe.status_result(msg_info, status, None)?;
+        }
+        None => probe.run(msg_info, false)?,
+    }
+
+    crate::target_info::parse_versions(&cross::file::read(out.join("cross-inventory"))?)
+}
+
+pub fn build_local(
+    target: &ImageTarget,
+    engine: &docker::Engine,
+    msg_info: &mut MessageInfo,
+) -> cross::Result<String> {
+    let args = BuildDockerImage::try_parse_from([
+        "build-docker-image",
+        "--tag",
+        "local",
+        &target.to_string(),
+    ])?;
+    let image = target.image_name(&args.repository.to_lowercase(), "local");
+    build_docker_image(args, engine, msg_info)
+        .wrap_err_with(|| format!("failed to build image for `{target}`"))?;
+    Ok(image)
+}
+
+/// The last lines of the buildkit step that failed and its error, from `--progress plain` output
+/// like `#21 103.9 cp: cannot stat ...` followed by `#21 ERROR: process ...`.
+fn buildkit_error(output: &str) -> Option<String> {
+    let lines: Vec<_> = output.lines().map(strip_ansi).collect();
+    let (id, error) = lines.iter().rev().find_map(|l| {
+        let (id, rest) = l.strip_prefix('#')?.split_once(' ')?;
+        Some((id, rest.strip_prefix("ERROR: ")?))
+    })?;
+    let prefix = format!("#{id} ");
+    let step: Vec<_> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix(&prefix))
+        .filter(|l| !l.starts_with("ERROR: "))
+        // strip the timestamp
+        .map(|l| match l.split_once(' ') {
+            Some((time, rest)) if time.parse::<f64>().is_ok() => rest,
+            _ => l,
+        })
+        .collect();
+    let mut tail = step[step.len().saturating_sub(3)..].join("\n");
+    if !tail.is_empty() {
+        tail.push('\n');
+    }
+    Some(format!("{tail}ERROR: {error}"))
 }
 
 fn has_native_image(
@@ -460,4 +752,31 @@ pub fn job_summary(
         writeln!(summary, "| {target} |")?;
     }
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buildkit_error_lines() {
+        let output = r#"#20 12.1 other step
+#21 101.8 + dpkg -x ppc64/libc6_2.43-7_ppc64.deb root-ppc64/
+#21 103.9 + dpkg -x ppc64/zlib1g_1%3a1.3.dfsg+really1.3.2-4_ppc64.deb root-ppc64/
+#20 12.2 other step
+#21 103.9 + cp 'root-ppc64/boot/vmlinu*' kernel
+#21 103.9 cp: cannot stat 'root-ppc64/boot/vmlinu*': No such file or directory
+#21 ERROR: process "/bin/sh -c /linux-image.sh powerpc64" did not complete successfully: exit code: 1
+------
+ERROR: failed to build: failed to solve: process "/bin/sh -c /linux-image.sh powerpc64" did not complete successfully: exit code: 1
+"#;
+        assert_eq!(
+            buildkit_error(output).unwrap(),
+            r#"+ dpkg -x ppc64/zlib1g_1%3a1.3.dfsg+really1.3.2-4_ppc64.deb root-ppc64/
++ cp 'root-ppc64/boot/vmlinu*' kernel
+cp: cannot stat 'root-ppc64/boot/vmlinu*': No such file or directory
+ERROR: process "/bin/sh -c /linux-image.sh powerpc64" did not complete successfully: exit code: 1"#
+        );
+        assert_eq!(buildkit_error("#1 0.1 ok\n"), None);
+    }
 }

@@ -36,7 +36,7 @@ pub static PROVIDED_IMAGES: &[ProvidedImage] = &["#,
             sub: {sub}
         }},"#,
             name = image_target.target.clone(),
-            platform = &image_target
+            platform = image_target
                 .platforms()
                 .iter()
                 .map(|p| {

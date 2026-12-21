@@ -38,7 +38,7 @@ pub struct CiTarget {
     pub sub: Option<String>,
     /// The runner to use in CI, see https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#choosing-github-hosted-runners
     ///
-    /// if this is not equal to `ubuntu-latest`, no docker image will be built unless it's been special cased.
+    /// if this is not an `ubuntu-*` runner, no docker image will be built unless it's been special cased.
     pub os: String,
     /// if `true` test more extensive cargo support, including tests and running binaries
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,7 +86,7 @@ impl CiTarget {
     }
 
     pub fn builds_image(&self) -> bool {
-        self.os == "ubuntu-latest"
+        self.os.starts_with("ubuntu")
     }
 
     pub fn platforms(&self) -> &[String] {
@@ -149,10 +149,11 @@ pub fn format_repo(registry: &str, repository: &str) -> String {
 pub fn pull_image(
     engine: &docker::Engine,
     image: &str,
+    platform: &str,
     msg_info: &mut MessageInfo,
 ) -> cross::Result<()> {
     let mut command = engine.subcommand("pull");
-    command.arg(image);
+    command.args(["--platform", platform, image]);
     let out = command.run_and_get_output(msg_info)?;
     command.status_result(msg_info, out.status, Some(&out))?;
     Ok(())

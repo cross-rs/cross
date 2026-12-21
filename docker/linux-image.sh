@@ -135,20 +135,9 @@ main() {
         sharutils \
         gnupg
 
-    # conflicting versions of some packages will be installed already for the host platform,
-    # we need to remove the system installs later. since apt relies
-    # on these packages, we need to download them and reinstall
-    # using dpkg later, since we cannot redownload via apt.
     local dpkg_arch
     dpkg_arch=$(dpkg --print-architecture)
     local libgcc_packages=("libgcc-s1:${arch}" "libstdc++6:${arch}")
-    if [[ "${arch}" == "${dpkg_arch}" ]]; then
-        local libgcc_root=/qemu/libgcc
-        mkdir -p "${libgcc_root}"
-        pushd "${libgcc_root}"
-        apt-get download "${libgcc_packages[@]}"
-        popd
-    fi
 
     # Download packages
     [[ -f '/etc/apt/sources.list' ]] && mv /etc/apt/sources.list /etc/apt/sources.list.bak
@@ -217,13 +206,6 @@ main() {
             version=$(echo "${version_record}" | grep 'Version: ' | cut -d ' ' -f 2)
             apt-get download "${package}=${version}"
         done
-
-        # now, if we don't remove the system installs, qemu-system won't
-        # be able to find these libgcc packages after building, since it
-        # will prefer the system packages, which it can't find later.
-        # removing these packages needs to occur after download via apt,
-        # since apt-get relies on libgcc_s1 and libstdc++6.
-        dpkg -r --force-depends --force-remove-protected "${libgcc_packages[@]}"
     fi
     cd /qemu
 
@@ -357,14 +339,6 @@ EOF
     cd "${root}"
     find . | cpio --create --format='newc' --quiet | gzip >../initrd.gz
     cd -
-
-    if [[ "${arch}" == "${dpkg_arch}" ]]; then
-        # need to reinstall these packages, since basic utilities rely on them.
-        pushd "${libgcc_root}"
-        dpkg -i --force-depends "${libgcc_root}"/*.deb
-        popd
-        rm -rf "${libgcc_root}"
-    fi
 
     # Clean up
     rm -rf "/qemu/${root}" "/qemu/${arch}"

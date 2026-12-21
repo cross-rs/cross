@@ -29,7 +29,7 @@ ARG TARGETARCH
 ARG TARGETVARIANT
 ARG CROSS_TARGET_TRIPLE
 
-COPY qemu.sh native-qemu.sh /
+COPY qemu.sh native-qemu.sh centos-qemu-config.guess centos-qemu-config.sub /
 RUN /native-qemu.sh
 
 COPY dropbear.sh /

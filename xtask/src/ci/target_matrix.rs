@@ -26,7 +26,7 @@ pub enum TargetMatrixSub {
         #[clap(long)]
         pr: String,
         /// comment to check
-        #[clap(long)]
+        #[clap(long, env = "TRY_COMMENT")]
         comment: String,
     },
 }
@@ -71,7 +71,8 @@ impl TargetMatrix {
                 subcommand: Some(TargetMatrixSub::Try { pr, comment }),
                 ..
             } => {
-                let process_try_comment = process_try_comment(comment)?;
+                let process_try_comment =
+                    process_try_comment(comment).inspect_err(report_try_error)?;
                 is_default_try = process_try_comment.0;
                 (vec![pr.as_ref()], process_try_comment.1)
             }
@@ -98,7 +99,28 @@ impl TargetMatrix {
             apply_ci_labels(&prs, &mut app)?
         }
 
+        let is_try = matches!(
+            self,
+            Self {
+                subcommand: Some(TargetMatrixSub::Try { .. }),
+                ..
+            }
+        );
+        // also on prs, where a misspelled `CI-` label would otherwise silently build nothing
+        app.ensure_targets_match(&matrix).inspect_err(|e| {
+            if is_try {
+                report_try_error(e)
+            }
+        })?;
+
         app.filter(&mut matrix);
+
+        if is_try && matrix.is_empty() && !app.none {
+            let err =
+                eyre::eyre!("no targets left after filtering, use `--none` to only run tests");
+            report_try_error(&err);
+            return Err(err);
+        }
 
         let matrix = matrix
             .iter()
@@ -113,7 +135,7 @@ impl TargetMatrix {
                 build_std: target.build_std.map(|b| b as u8),
                 cpp: target.cpp.map(|b| b as u8),
                 dylib: target.dylib.map(|b| b as u8),
-                runners: target.runners.as_deref(),
+                runners: app.runners_for(target),
                 std: target.std.map(|b| b as u8),
                 verbose: app.verbose,
                 cross_debug: app.cross_debug,
@@ -225,21 +247,61 @@ fn current_pr() -> Option<String> {
     pr_info.get("number").map(|n| n.to_string())
 }
 
+pub(super) fn try_error(err: &eyre::Report) -> serde_json::Value {
+    use clap::CommandFactory;
+
+    serde_json::json!({
+        "error": format!("{err:#}"),
+        "help": TargetMatrixArgs::command().render_help().to_string(),
+    })
+}
+
+/// Outputs `try-error` so the try comment can show why the command failed.
+fn report_try_error(err: &eyre::Report) {
+    if let Err(e) = gha_output("try-error", &try_error(err).to_string()) {
+        eprintln!("failed to output try-error: {e}");
+    }
+}
+
+/// Returns the arguments of the first `/ci try` command in a comment.
+///
+/// Keep in sync with the check in `.github/workflows/try.yml`.
+fn find_try_command(message: &str) -> Option<&str> {
+    message.lines().find_map(|line| {
+        let line = line.trim_end();
+        let unticked = line.trim_start_matches('`');
+        let command = unticked.strip_prefix("/ci try")?;
+        if !(command.is_empty() || command.starts_with([' ', '\t', '`'])) {
+            return None;
+        }
+        if unticked.len() != line.len() {
+            // inline code, `/ci try ...`
+            Some(command.split('`').next().unwrap_or_default().trim())
+        } else {
+            Some(command.trim())
+        }
+    })
+}
+
 /// Returns app to use for matrix on try comment, boolean is used to determine if its a try without arguments
 fn process_try_comment(message: &str) -> cross::Result<(bool, TargetMatrixArgs)> {
-    for line in message.lines() {
-        let command = if let Some(command) = line.strip_prefix("/ci try") {
-            command.trim()
-        } else {
-            continue;
-        };
-        if command.is_empty() {
-            return Ok((true, TargetMatrixArgs::default()));
-        } else {
-            return Ok((false, TargetMatrixArgs::parse_from(command.split(' '))));
-        }
+    let command = find_try_command(message)
+        .ok_or_else(|| eyre::eyre!("no /ci try command found in comment"))?;
+    if command.is_empty() {
+        Ok((true, TargetMatrixArgs::default()))
+    } else {
+        Ok((
+            false,
+            TargetMatrixArgs::try_parse_from(shell_words::split(command)?)?,
+        ))
     }
-    eyre::bail!("no /ci try command found in comment")
+}
+
+/// Matches a `--target` against a target, either exactly or as a glob
+fn target_matches(pattern: &str, target: &CiTarget) -> bool {
+    let image_target = target.to_image_target();
+    pattern.parse::<ImageTarget>().unwrap() == image_target
+        || wildmatch::WildMatch::new(pattern).matches(&image_target.to_string())
 }
 
 #[derive(Serialize)]
@@ -262,7 +324,7 @@ struct TargetMatrixElement<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     dylib: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    runners: Option<&'a str>,
+    runners: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     std: Option<u8>,
     verbose: bool,
@@ -275,8 +337,9 @@ fn bool_negate(b: &bool) -> bool {
 }
 
 #[derive(Parser, Debug, PartialEq, Eq)]
-#[clap(no_binary_name = true)]
+#[clap(name = "/ci try", no_binary_name = true)]
 struct TargetMatrixArgs {
+    /// Filter targets to try. Checks exact name, name.sub, glob (`*-musl*`), and special images (`zig`, `cross`).
     #[clap(long, short, num_args = 0..)]
     target: Vec<String>,
     #[clap(long, value_parser = BoolishValueParser::new())]
@@ -287,16 +350,21 @@ struct TargetMatrixArgs {
     dylib: Option<bool>,
     #[clap(long, value_parser = BoolishValueParser::new())]
     run: Option<bool>,
+    /// Runners to filter and limit targets by, match against the `runners` field in targets.toml.
     #[clap(long, short, num_args = 0..)]
     runners: Vec<String>,
+    /// try no targets, only `--tests` jobs
     #[clap(long)]
     none: bool,
-    #[clap(long)]
+    #[clap(hide = true, long)]
     has_image: bool,
+    /// pass `-v` to `xtask build-docker-image`
     #[clap(long, short)]
     verbose: bool,
+    /// sets `CROSS_DEBUG=true`
     #[clap(long, short)]
     cross_debug: bool,
+    /// extra test jobs to run
     #[clap(long, value_parser = PossibleValuesParser::new(&[
             "remote",
             "bisect",
@@ -345,18 +413,7 @@ impl TargetMatrixArgs {
             matrix.retain(|t| t.to_image_target().has_ci_image());
         }
         if !self.target.is_empty() {
-            matrix.retain(|m| {
-                let matrix_target = m.to_image_target();
-                let matrix_string = matrix_target.to_string();
-
-                self.target
-                    .iter()
-                    .any(|t| t.parse::<ImageTarget>().unwrap() == matrix_target)
-                    || self
-                        .target
-                        .iter()
-                        .any(|t| wildmatch::WildMatch::new(t).matches(&matrix_string))
-            })
+            matrix.retain(|m| self.target.iter().any(|t| target_matches(t, m)))
         };
         if let Some(std) = self.std {
             matrix.retain(|m| m.std.unwrap_or_default() == std)
@@ -371,12 +428,37 @@ impl TargetMatrixArgs {
             matrix.retain(|m| m.run.unwrap_or_default() == run)
         }
         if !self.runners.is_empty() {
-            matrix.retain(|m| {
-                self.runners
-                    .iter()
-                    .any(|runner| m.runners.as_deref().unwrap_or_default().contains(runner))
-            });
+            matrix.retain(|m| self.runners_for(m).is_some());
         }
+    }
+
+    /// Runners the tests should use for a target, limited to the ones matching `--runners`
+    fn runners_for(&self, target: &CiTarget) -> Option<String> {
+        let runners = target.runners.as_deref()?;
+        if self.runners.is_empty() {
+            return Some(runners.to_owned());
+        }
+        let runners = runners
+            .split_whitespace()
+            .filter(|runner| self.runners.iter().any(|r| runner.contains(r.as_str())))
+            .collect::<Vec<_>>();
+        (!runners.is_empty()).then(|| runners.join(" "))
+    }
+
+    /// Errors if any `--target` doesn't match a target in the matrix
+    fn ensure_targets_match(&self, matrix: &[CiTarget]) -> cross::Result<()> {
+        let unmatched: Vec<_> = self
+            .target
+            .iter()
+            .filter(|t| !matrix.iter().any(|m| target_matches(t, m)))
+            .map(|t| format!("`{t}`"))
+            .collect();
+        eyre::ensure!(
+            unmatched.is_empty(),
+            "no targets matched {}",
+            unmatched.join(", ")
+        );
+        Ok(())
     }
 
     fn tests(&self) -> Result<serde_json::Value, serde_json::Error> {
@@ -493,6 +575,99 @@ mod tests {
     fn none() {
         let matrix = run(["--none"]);
         assert_eq!(&Vec::<CiTarget>::new(), &matrix);
+    }
+
+    #[test]
+    fn try_command() {
+        for (comment, expected) in [
+            ("/ci try", Some("")),
+            ("/ci try -t *-musl*", Some("-t *-musl*")),
+            ("/ci try -t *-musl*\r\n\r\nmore text", Some("-t *-musl*")),
+            (
+                "hello\n\n/ci try --target x  -t y \nbye",
+                Some("--target x  -t y"),
+            ),
+            ("`/ci try -t *-musl*`", Some("-t *-musl*")),
+            ("`/ci try -t *-musl*` and some text", Some("-t *-musl*")),
+            ("`/ci try`", Some("")),
+            ("```\n/ci try -t *-musl*\n```", Some("-t *-musl*")),
+            ("```sh\r\n/ci try -t *-musl*\r\n```", Some("-t *-musl*")),
+            // ignored
+            ("/ci tryhard", None),
+            ("run `/ci try -t foo` to try", None),
+            ("\\/ci try -t foo", None),
+            ("> /ci try -t foo", None),
+            ("    /ci try -t foo", None),
+            ("~~/ci try~~", None),
+        ] {
+            assert_eq!(find_try_command(comment), expected, "{comment:?}");
+        }
+    }
+
+    #[test]
+    fn try_comment_args() {
+        let (default, args) = process_try_comment("`/ci try -t *-musl*  --cpp 1`").unwrap();
+        assert!(!default);
+        assert_eq!(args.target, ["*-musl*"]);
+        assert_eq!(args.cpp, Some(true));
+        assert!(process_try_comment("/ci try").unwrap().0);
+        assert!(process_try_comment("/ci try --nope").is_err());
+        assert!(process_try_comment("nothing here").is_err());
+    }
+
+    #[test]
+    fn ensure_targets_match() {
+        let mut matrix = get_matrix().clone();
+        matrix.retain(|t| !t.disabled);
+        let check = |args: &[&str]| {
+            TargetMatrixArgs::try_parse_from(args)
+                .unwrap()
+                .ensure_targets_match(&matrix)
+        };
+        assert!(
+            check(&[
+                "-t",
+                "*-musl*",
+                "-t",
+                "zig",
+                "-t",
+                "x86_64-unknown-linux-gnu.centos"
+            ])
+            .is_ok()
+        );
+        let err = check(&["-t", "*-musl*", "-t", "i686-linux", "-t", "nope*"]).unwrap_err();
+        assert_eq!(err.to_string(), "no targets matched `i686-linux`, `nope*`");
+    }
+
+    #[test]
+    fn runners() {
+        let target = get_matrix()
+            .iter()
+            .find(|t| t.target == "aarch64-unknown-linux-gnu" && t.sub.is_none())
+            .unwrap();
+        let runners_for = |args: &[&str]| {
+            TargetMatrixArgs::try_parse_from(args)
+                .unwrap()
+                .runners_for(target)
+        };
+        assert_eq!(runners_for(&[]).as_deref(), target.runners.as_deref());
+        assert_eq!(
+            runners_for(&["--runners", "qemu-user"]).as_deref(),
+            Some("qemu-user")
+        );
+        assert_eq!(
+            runners_for(&["--runners", "qemu"]).as_deref(),
+            Some("qemu-user qemu-system")
+        );
+        assert_eq!(runners_for(&["--runners", "nope"]), None);
+
+        let matrix = run(["--runners", "native"]);
+        assert!(!matrix.is_empty());
+        assert!(
+            matrix
+                .iter()
+                .all(|t| t.runners.as_deref().unwrap().contains("native"))
+        );
     }
 
     #[test]

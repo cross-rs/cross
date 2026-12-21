@@ -186,7 +186,6 @@ main() {
     local destdir="/usr/local/${target}"
     cp -r "${td}/freebsd/usr/include" "${destdir}"
     cp -r "${td}/freebsd/lib/"* "${destdir}/lib"
-    cp "${td}/freebsd/usr/lib/libc++.so.1" "${destdir}/lib"
     cp "${td}/freebsd/usr/lib/libc++.a" "${destdir}/lib"
     cp "${td}/freebsd/usr/lib/libcxxrt.a" "${destdir}/lib"
     cp "${td}/freebsd/usr/lib/libcxxrt.so" "${destdir}/lib"

@@ -14,7 +14,7 @@ use super::shared::*;
 use crate::TargetTriple;
 use crate::config::bool_from_envvar;
 use crate::errors::Result;
-use crate::extensions::CommandExt;
+use crate::extensions::{CommandExt, Stream};
 use crate::file::{self, PathExt, ToUtf8};
 use crate::rustc::{self, QualifiedToolchain, VersionMetaExt};
 use crate::shell::MessageInfo;
@@ -595,8 +595,7 @@ fn is_intermediate_artifact(path: &str) -> bool {
 /// must be captured silently instead of being printed to the user's stdout.
 fn is_cargo_json_message(line: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(line.trim())
-        .map(|value| value.get("reason").is_some())
-        .unwrap_or(false)
+        .is_ok_and(|value| value.get("reason").is_some())
 }
 
 fn parse_artifact_filenames(json_output: &str) -> Vec<String> {
@@ -1154,7 +1153,9 @@ symlink_recurse \"${{prefix}}\"
     bail_container_exited!();
 
     let (status, command_stdout) =
-        docker.run_and_get_output_streamed(msg_info, |line| !is_cargo_json_message(line))?;
+        docker.run_and_get_output_streamed(msg_info, Stream::Stdout, |line| {
+            !is_cargo_json_message(line)
+        })?;
     // Per-artifact copies should land inside the host target directory
     // itself, e.g. <project>/target/<triple>/debug/<bin>.
     let host_target_dir = package_dirs.target().to_owned();

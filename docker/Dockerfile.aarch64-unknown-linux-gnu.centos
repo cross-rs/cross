@@ -19,7 +19,7 @@ RUN /common.sh
 COPY cmake.sh /
 RUN /cmake.sh
 
-COPY qemu.sh /
+COPY qemu.sh centos-qemu-config.guess centos-qemu-config.sub /
 RUN /qemu.sh aarch64 softmmu
 
 COPY dropbear.sh /
