@@ -119,7 +119,7 @@ install_zig_source() {
 
 install_zigbuild() {
     local platform="${1}"
-    local version="0.23.4"
+    local version="0.25.1"
     local dst="/usr/local"
     local triple=
 
