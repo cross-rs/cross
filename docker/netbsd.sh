@@ -75,6 +75,7 @@ main() {
     cp "${td}/netbsd/lib/libc.so.12.220" "${destdir}/lib"
     cp "${td}/netbsd/lib/libm.so.0.13" "${destdir}/lib"
     cp "${td}/netbsd/lib/libutil.so.7.24" "${destdir}/lib"
+    cp "${td}/netbsd/lib/libkvm.so.6.0" "${destdir}/lib"
     cp "${td}/netbsd/lib/libpthread.so.1.4" "${destdir}/lib"
     cp "${td}/netbsd/usr/lib/librt.so.1.1" "${destdir}/lib"
     cp "${td}/netbsd/usr/lib"/lib{c,m,pthread}{,_p}.a "${destdir}/lib"
@@ -83,6 +84,8 @@ main() {
 
     ln -s libc.so.12.220 "${destdir}/lib/libc.so"
     ln -s libc.so.12.220 "${destdir}/lib/libc.so.12"
+    ln -s libkvm.so.6.0 "${destdir}/lib/libkvm.so"
+    ln -s libkvm.so.6.0 "${destdir}/lib/libkvm.so.6"
     ln -s libm.so.0.13 "${destdir}/lib/libm.so"
     ln -s libm.so.0.13 "${destdir}/lib/libm.so.0"
     ln -s libpthread.so.1.4 "${destdir}/lib/libpthread.so"
