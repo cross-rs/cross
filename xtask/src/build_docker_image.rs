@@ -442,6 +442,7 @@ pub fn build_docker_image(
 const VOLATILE_LABELS: &[&str] = &[
     "org.opencontainers.image.created",
     "org.opencontainers.image.revision",
+    "org.opencontainers.image.version",
 ];
 
 /// Compares the locally loaded image with each tag in the registry
