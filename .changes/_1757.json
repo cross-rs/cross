@@ -1,0 +1,5 @@
+{
+  "description": "Reject image names containing control characters, which could inject additional instructions into generated Dockerfiles.",
+  "issues": [1757],
+  "type": "fixed"
+}
