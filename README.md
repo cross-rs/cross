@@ -40,7 +40,6 @@ See our [Getting Started](./docs/getting-started.md) guide for detailed
 installation instructions.
 
 - [rustup](https://rustup.rs/)
-- A Linux kernel with [binfmt_misc] support is required for cross testing.
 
 One of these container engines is required. If both are installed, `cross` will
 default to `docker`.
@@ -254,8 +253,8 @@ The versions below are read from the published images.
 <tr><td><code>x86_64-linux-android</code> [1]</td><td>28 (Android 9)</td><td>14.0.6</td><td>✓</td><td>10.1.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
 <tr><th colspan="7" align="left">Windows</th></tr>
 <tr><th>Target</th><th>MinGW-w64</th><th>GCC</th><th>C++</th><th>Wine</th><th><code>test</code></th><th width="200">Other tools</th></tr>
-<tr><td><code>i686-pc-windows-gnu</code></td><td>11.0.1</td><td>13.2.0</td><td>✓</td><td>10.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.2.0</td></tr><tr><td>binutils</td><td>2.41.90</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
-<tr><td><code>x86_64-pc-windows-gnu</code></td><td>11.0.1</td><td>13.2.0</td><td>✓</td><td>10.0</td><td>✓</td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.2.0</td></tr><tr><td>binutils</td><td>2.41.90</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
+<tr><td><code>i686-pc-windows-gnu</code></td><td>13.0.0</td><td>13.2.0</td><td>✓</td><td>10.0</td><td>✓</td><td><details><summary>Ubuntu 26.04</summary><table><tr><td>GFortran</td><td>13.2.0</td></tr><tr><td>binutils</td><td>2.45.90</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>21.1.8</td></tr></table></details></td></tr>
+<tr><td><code>x86_64-pc-windows-gnu</code></td><td>13.0.0</td><td>13.2.0</td><td>✓</td><td>10.0</td><td>✓</td><td><details><summary>Ubuntu 26.04</summary><table><tr><td>GFortran</td><td>13.2.0</td></tr><tr><td>binutils</td><td>2.45.90</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>21.1.8</td></tr></table></details></td></tr>
 <tr><th colspan="7" align="left">BSD</th></tr>
 <tr><th>Target</th><th>libc</th><th>GCC</th><th>C++</th><th>Runner</th><th><code>test</code></th><th width="200">Other tools</th></tr>
 <tr><td><code>aarch64-unknown-freebsd</code></td><td>1.7</td><td>13.3.0</td><td>✓</td><td>N/A</td><td></td><td><details><summary>Ubuntu 24.04</summary><table><tr><td>GFortran</td><td>13.3.0</td></tr><tr><td>binutils</td><td>2.40</td></tr><tr><td>CMake</td><td>3.23.1</td></tr><tr><td>libclang</td><td>18.1.3</td></tr></table></details></td></tr>
@@ -362,6 +361,5 @@ to intervene to uphold that code of conduct.
 [Podman]: https://podman.io
 [Matrix room]: https://matrix.to/#/#cross-rs:matrix.org
 [docker_install]: https://github.com/cross-rs/cross/wiki/Getting-Started#installing-a-container-engine
-[binfmt_misc]: https://www.kernel.org/doc/html/latest/admin-guide/binfmt-misc.html
 [config_file]: ./docs/config_file.md
 [docs_env_vars]: ./docs/environment_variables.md
