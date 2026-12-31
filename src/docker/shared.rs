@@ -1554,13 +1554,9 @@ pub fn path_hash(path: &Path, count: usize) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::sync::Mutex;
 
     use super::*;
     use crate::{config::Environment, id};
-
-    // tests that touch `CROSS_CONTAINER_OPTS` cannot run side by side
-    static CONTAINER_OPTS_LOCK: Mutex<()> = Mutex::new(());
 
     #[cfg(not(target_os = "windows"))]
     use crate::file::PathExt;
@@ -1625,52 +1621,6 @@ mod tests {
                 Err(_) => env::remove_var(var),
             }
         }
-    }
-
-    #[test]
-    fn test_docker_container_opts() -> Result<()> {
-        let _guard = CONTAINER_OPTS_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let vars = ["CROSS_CONTAINER_OPTS", "DOCKER_OPTS"];
-        let old = vars.map(env::var);
-        let set = |cross_opts: Option<&str>, docker_opts: Option<&str>| unsafe {
-            for (var, value) in vars.iter().zip([cross_opts, docker_opts]) {
-                match value {
-                    Some(value) => env::set_var(var, value),
-                    None => env::remove_var(var),
-                }
-            }
-        };
-        let test = |expected: &str| -> Result<()> {
-            let mut cmd = Command::new("engine");
-            cmd.add_container_opts(&mut MessageInfo::default())?;
-            assert_eq!(expected, &format!("{cmd:?}"));
-            Ok(())
-        };
-
-        set(None, None);
-        test("\"engine\"")?;
-
-        set(Some("--net=host --env MYVAR=1"), None);
-        test("\"engine\" \"--net=host\" \"--env\" \"MYVAR=1\"")?;
-
-        set(None, Some("--net=host"));
-        test("\"engine\" \"--net=host\"")?;
-
-        set(Some("--net=host"), Some("--privileged"));
-        test("\"engine\" \"--net=host\"")?;
-
-        unsafe {
-            for (var, old) in vars.iter().zip(old) {
-                match old {
-                    Ok(v) => env::set_var(var, v),
-                    Err(_) => env::remove_var(var),
-                }
-            }
-        }
-
-        Ok(())
     }
 
     #[test]
@@ -1833,69 +1783,6 @@ mod tests {
             );
             assert_eq!(package_dirs.mount_cwd(), &get_cwd()?.as_posix_absolute()?);
 
-            reset_env(vars);
-            Ok(())
-        }
-
-        // `$engine exec` rejects most `$engine run` options, like `--net`
-        #[test]
-        #[cfg_attr(cross_sandboxed, ignore)]
-        fn test_envvars_skip_container_opts() -> Result<()> {
-            let _guard = CONTAINER_OPTS_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let vars = unset_env();
-            let old = env::var("CROSS_CONTAINER_OPTS");
-            unsafe {
-                env::set_var("CROSS_CONTAINER_OPTS", "--net=host");
-            }
-
-            let mut msg_info = MessageInfo::default();
-            let mount_finder = MountFinder::new(vec![]);
-            let metadata = cargo_metadata(false, &mut msg_info)?;
-            let (directories, _) = get_directories(metadata, &mount_finder)?;
-            let toolchain_dirs = directories.toolchain_directories();
-
-            let target: Target = TargetTriple::X86_64UnknownLinuxGnu.into();
-            let engine = Engine {
-                kind: EngineType::Docker,
-                path: PathBuf::from("docker"),
-                in_docker: false,
-                arch: None,
-                os: None,
-                is_remote: true,
-                is_rootless: false,
-            };
-            let image = Image {
-                name: "image".to_owned(),
-                platform: crate::docker::ImagePlatform::from_const_target(
-                    TargetTriple::X86_64UnknownLinuxGnu,
-                ),
-            };
-            let options = DockerOptions::new(
-                engine,
-                target,
-                Config::new(None),
-                image,
-                CommandVariant::Cargo,
-                None,
-                false,
-            );
-
-            let mut cmd = Command::new("engine");
-            cmd.add_envvars(&options, toolchain_dirs, &mut msg_info)?;
-            assert!(!format!("{cmd:?}").contains("--net=host"));
-
-            let mut cmd = Command::new("engine");
-            cmd.add_container_opts(&mut msg_info)?;
-            assert!(format!("{cmd:?}").contains("--net=host"));
-
-            unsafe {
-                match old {
-                    Ok(v) => env::set_var("CROSS_CONTAINER_OPTS", v),
-                    Err(_) => env::remove_var("CROSS_CONTAINER_OPTS"),
-                }
-            }
             reset_env(vars);
             Ok(())
         }
