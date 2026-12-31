@@ -935,6 +935,7 @@ pub(crate) trait DockerCommandExt {
         dirs: &ToolchainDirectories,
         msg_info: &mut MessageInfo,
     ) -> Result<()>;
+    fn add_container_opts(&mut self, msg_info: &mut MessageInfo) -> Result<()>;
     fn add_cwd(&mut self, paths: &DockerPaths) -> Result<()>;
     fn add_build_command(&mut self, dirs: &ToolchainDirectories, cmd: &SafeCommand) -> &mut Self;
     fn add_user_id(&mut self, is_rootless: bool);
@@ -1016,16 +1017,6 @@ impl DockerCommandExt for Command {
             self.args(["-e", &format!("USER={username}")]);
         }
 
-        if let Ok(value) = env::var("CROSS_CONTAINER_OPTS") {
-            if env::var("DOCKER_OPTS").is_ok() {
-                msg_info.warn("using both `CROSS_CONTAINER_OPTS` and `DOCKER_OPTS`.")?;
-            }
-            self.args(&Engine::parse_opts(&value)?);
-        } else if let Ok(value) = env::var("DOCKER_OPTS") {
-            // FIXME: remove this when we deprecate DOCKER_OPTS.
-            self.args(&Engine::parse_opts(&value)?);
-        };
-
         let (major, minor, patch) = match options.rustc_version.as_ref() {
             Some(version) => (version.major, version.minor, version.patch),
             // no toolchain version available, always provide the oldest
@@ -1037,6 +1028,21 @@ impl DockerCommandExt for Command {
         self.args(["-e", &format!("CROSS_RUSTC_MAJOR_VERSION={}", major)]);
         self.args(["-e", &format!("CROSS_RUSTC_MINOR_VERSION={}", minor)]);
         self.args(["-e", &format!("CROSS_RUSTC_PATCH_VERSION={}", patch)]);
+
+        Ok(())
+    }
+
+    // these are only valid for `$engine run`, not for `$engine exec`
+    fn add_container_opts(&mut self, msg_info: &mut MessageInfo) -> Result<()> {
+        if let Ok(value) = env::var("CROSS_CONTAINER_OPTS") {
+            if env::var("DOCKER_OPTS").is_ok() {
+                msg_info.warn("using both `CROSS_CONTAINER_OPTS` and `DOCKER_OPTS`.")?;
+            }
+            self.args(&Engine::parse_opts(&value)?);
+        } else if let Ok(value) = env::var("DOCKER_OPTS") {
+            // FIXME: remove this when we deprecate DOCKER_OPTS.
+            self.args(&Engine::parse_opts(&value)?);
+        };
 
         Ok(())
     }

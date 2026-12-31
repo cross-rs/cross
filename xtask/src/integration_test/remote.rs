@@ -44,6 +44,17 @@ impl Tester<'_> {
             Ok(())
         })?;
         self.step("run", |t| t.run_cpp_hello())?;
+        // `$engine exec` does not know `--net`
+        self.step("container opts only go to `run`", |t| {
+            let dir = git_clone(t.msg_info, RUST_CPP_HELLO_WORLD, false)?;
+            fetch(t.msg_info, &dir, None)?;
+            t.cross(&dir)
+                .args(["build", "--target", &t.target])
+                .env("CROSS_REMOTE", "1")
+                .env("CROSS_CONTAINER_OPTS", "--net=host")
+                .run(t.msg_info, false)?;
+            Ok(())
+        })?;
         self.step("remove volume", |t| {
             cross_util()
                 .args(["volumes", "remove"])

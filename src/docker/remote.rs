@@ -891,6 +891,7 @@ pub(crate) fn run(
         .image
         .platform
         .specify_platform(&options.engine, &mut docker);
+    docker.add_container_opts(msg_info)?;
     docker.args(["--name", &container_id]);
     docker.arg("--rm");
     docker.args(["-v", &volume.mount(mount_prefix)]);

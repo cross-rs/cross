@@ -58,6 +58,7 @@ pub(crate) fn run(
         .platform
         .specify_platform(&options.engine, &mut docker);
     docker.add_envvars(&options, toolchain_dirs, msg_info)?;
+    docker.add_container_opts(msg_info)?;
 
     docker.add_mounts(
         &options,
